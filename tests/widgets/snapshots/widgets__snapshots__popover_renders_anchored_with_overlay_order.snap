@@ -1,0 +1,7 @@
+---
+source: tests/widgets/snapshots.rs
+expression: composed_frame(&app)
+---
+ [menu]   
+ open     
+ save

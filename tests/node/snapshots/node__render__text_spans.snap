@@ -1,0 +1,15 @@
+---
+source: tests/node/render.rs
+expression: composed_styled_frame(&app)
+---
+warm words
+here      
+          
+--
+aaaaaaabbb
+bbbbcccccc
+dddddddddd
+a: fg:Some(Rgb(255, 0, 0)) bg:Some(Rgb(0, 0, 0)) mods:NONE
+b: fg:Some(Rgb(0, 0, 255)) bg:Some(Rgb(0, 0, 0)) mods:BOLD | ITALIC | UNDERLINED | CROSSED_OUT
+c: fg:Some(Reset) bg:Some(Rgb(0, 0, 0)) mods:NONE
+d: fg:Some(Reset) bg:Some(Reset) mods:NONE

@@ -1,0 +1,15 @@
+---
+source: tests/widgets/tab_bar_looks.rs
+expression: "render_vertical(9, 11, look)"
+---
+├───────╮
+│ Diary │
+├───────╯
+╰───────╮
+  Plan  │
+╭───────╯
+├───────╮
+│ Foods │
+├───────╯
+│        
+│

@@ -1,0 +1,15 @@
+---
+source: tests/node/render.rs
+expression: composed_styled_frame(&app)
+---
+        
+        
+        
+        
+--
+aaaaaaaa
+aaaaaaaa
+bbbbbbbb
+bbbbbbbb
+a: fg:Some(Reset) bg:Some(Rgb(255, 0, 0)) mods:NONE
+b: fg:Some(Reset) bg:Some(Rgb(0, 0, 255)) mods:NONE

@@ -1,0 +1,8 @@
+---
+source: tests/widgets/stylists.rs
+expression: composed_styled_frame(&app)
+---
+  [ ok ]  
+--
+aaaaaaaaaa
+a: fg:Some(Reset) bg:Some(Reset) mods:NONE

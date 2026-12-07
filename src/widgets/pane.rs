@@ -1,0 +1,107 @@
+//! A bordered container whose border restyles while focus is inside it.
+//!
+//! The pane itself is not focusable; it asks `bevy_input_focus` whether
+//! focus sits within it. That is what lets a pane highlight while a widget
+//! nested anywhere inside it holds focus, without the pane knowing what its
+//! children are.
+
+use std::borrow::Cow;
+
+use crate::ratatui_core::buffer::Buffer;
+use crate::ratatui_core::layout::Rect;
+use crate::ratatui_core::style::Style;
+use crate::ratatui_core::symbols::border;
+use crate::ratatui_core::text::Line;
+use crate::ratatui_core::widgets::Widget;
+use bevy_ecs::bundle::Bundle;
+use bevy_ecs::change_detection::{DetectChanges, Ref};
+use bevy_ecs::prelude::{Component, Entity, Query, Res};
+use bevy_input_focus::{IsFocused, IsFocusedHelper};
+use ratatui_widgets::block::Block;
+
+use crate::text::TextOverflow;
+use crate::ui::style::{
+    InteractionState, Stylable, StylistCache, UiLabel, UiStyle, UiTheme, hashed_bits,
+};
+use crate::widget::UiWidget;
+use crate::widgets::WidgetBorder;
+
+/// A bordered region titled by its [`UiLabel`], its border set by a
+/// [`WidgetBorder`]. Not focusable itself: "focused" means focus sits on a
+/// descendant.
+#[derive(Component, Debug, Clone, Copy)]
+#[require(StylistCache)]
+pub struct Pane;
+
+/// Spawn bundle for a pane; parent widgets to it so the border follows
+/// their focus.
+pub fn pane(title: impl Into<Line<'static>>) -> impl Bundle {
+    (Pane, UiLabel(title.into()), UiWidget::default())
+}
+
+pub(crate) fn style_panes(
+    theme: Res<UiTheme>,
+    focus: IsFocusedHelper,
+    mut panes: Query<
+        (
+            Entity,
+            Ref<UiLabel>,
+            Option<&UiStyle>,
+            Option<&WidgetBorder>,
+            &mut StylistCache,
+            &mut UiWidget,
+        ),
+        Stylable<Pane>,
+    >,
+) {
+    for (pane, label, over, border, mut cache, mut widget) in &mut panes {
+        let focused = focus.is_focus_within(pane);
+        let next = StylistCache::new(InteractionState::default().with_focused(focused), over)
+            .with_value(hashed_bits(border));
+        if !cache.redraws(next, theme.is_changed() || label.is_changed()) {
+            continue;
+        }
+        let style = next.style(&theme);
+        let border = border.map_or(border::PLAIN, |WidgetBorder(border)| *border);
+        *widget = UiWidget::new(PaneFrame {
+            drawn: framed(label.0.clone(), style, border),
+            title: label.0.clone(),
+            style,
+            border,
+            overflow: theme.overflow,
+        });
+    }
+}
+
+// The title runs between the two side borders.
+const BORDER_CELLS: u16 = 2;
+
+/// The bordered frame as the stylist built it, refitted only on a frame
+/// where its title does not fit between the borders.
+struct PaneFrame {
+    drawn: Block<'static>,
+    title: Line<'static>,
+    style: Style,
+    border: border::Set<'static>,
+    overflow: TextOverflow,
+}
+
+impl Widget for &PaneFrame {
+    fn render(self, area: Rect, buffer: &mut Buffer) {
+        let room = area.width.saturating_sub(BORDER_CELLS);
+        match self.overflow.fit(&self.title, room) {
+            Cow::Borrowed(_) => Widget::render(&self.drawn, area, buffer),
+            Cow::Owned(title) => {
+                Widget::render(framed(title, self.style, self.border), area, buffer);
+            }
+        }
+    }
+}
+
+fn framed(title: Line<'static>, style: Style, border: border::Set<'static>) -> Block<'static> {
+    Block::bordered()
+        .border_set(border)
+        .title(title)
+        .border_style(style)
+        .title_style(style)
+}

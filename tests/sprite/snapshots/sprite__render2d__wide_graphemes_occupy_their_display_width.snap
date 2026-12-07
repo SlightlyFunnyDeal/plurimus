@@ -1,0 +1,6 @@
+---
+source: tests/sprite/render2d.rs
+expression: composed_frame(&app)
+---
+       
+.苹 果 ..

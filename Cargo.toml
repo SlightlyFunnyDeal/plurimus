@@ -1,0 +1,309 @@
+[package]
+name = "plurimus"
+description = "A Bevy-native terminal renderer: cameras, widgets, and 2d/3d pipelines drawn to terminal cells."
+documentation = "https://docs.rs/plurimus"
+version = "1.0.0"
+authors = ["SlightlyFunnyDeal"]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/SlightlyFunnyDeal/plurimus"
+readme = "README.md"
+keywords = ["bevy", "ratatui", "tui", "terminal", "cli"]
+categories = ["command-line-interface", "game-development", "gui"]
+rust-version = "1.97.1"
+include = ["src/**/*", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[package.metadata.docs.rs]
+all-features = true
+# A cfg of the crate's own, not `docsrs`, which docs.rs also sets for every
+# dependency, so a dependency's nightly-only docs code cannot break this build.
+rustdoc-args = ["--cfg", "docsrs_plurimus"]
+
+# ratatui-core needs a critical-section implementation on wasm, and only this
+# dependency's `std` feature provides one; nothing names it in code.
+[package.metadata.cargo-shear]
+ignored = ["critical-section"]
+
+[features]
+default = ["crossterm", "ui"]
+crossterm = ["dep:bevy_log", "dep:crossterm", "dep:ratatui-crossterm"]
+web = [
+  "bevy_app/web",
+  "dep:bevy_clipboard",
+  "dep:console_error_panic_hook",
+  "dep:critical-section",
+  "dep:ratzilla",
+  "dep:wasm-bindgen",
+  "dep:wasm-bindgen-futures",
+  "dep:web-sys",
+]
+ui = [
+  "dep:bevy_input_focus",
+  "dep:bevy_picking",
+  "dep:bevy_text",
+  "dep:bevy_ui",
+  "dep:bevy_ui_widgets",
+  "dep:ratatui-textarea",
+  "dep:ratatui-widgets",
+  "dep:tui-scrollview",
+  "dep:unicode-segmentation",
+  "dep:unicode-width",
+]
+2d = ["dep:bevy_transform", "dep:unicode-segmentation", "dep:unicode-width"]
+3d = [
+  "dep:bevy_asset",
+  "dep:bevy_core_pipeline",
+  "dep:bevy_diagnostic",
+  "dep:bevy_image",
+  "dep:bevy_light",
+  "dep:bevy_log",
+  "dep:bevy_mesh",
+  "dep:bevy_render",
+  "dep:bevy_transform",
+]
+test-util = ["dep:bevy_input_focus"]
+
+[dependencies]
+bevy_app = "0.20.1"
+bevy_camera = "0.20.1"
+bevy_color = "0.20.1"
+bevy_ecs = "0.20.1"
+bevy_extract = "0.20.1"
+bevy_input = { version = "0.20.1", features = ["keyboard", "mouse"] }
+bevy_math = "0.20.1"
+bevy_time = "0.20.1"
+bevy_window = "0.20.1"
+ratatui-core = "0.1.2"
+bevy_asset = { version = "0.20.1", optional = true }
+bevy_core_pipeline = { version = "0.20.1", optional = true }
+bevy_diagnostic = { version = "0.20.1", optional = true }
+bevy_image = { version = "0.20.1", optional = true }
+bevy_input_focus = { version = "0.20.1", default-features = false, features = ["std", "keyboard", "bevy_picking"], optional = true }
+bevy_light = { version = "0.20.1", optional = true }
+bevy_log = { version = "0.20.1", optional = true }
+bevy_mesh = { version = "0.20.1", optional = true }
+bevy_picking = { version = "0.20.1", default-features = false, optional = true }
+bevy_render = { version = "0.20.1", optional = true }
+bevy_text = { version = "0.20.1", default-features = false, optional = true }
+bevy_transform = { version = "0.20.1", optional = true }
+bevy_ui = { version = "0.20.1", default-features = false, features = ["bevy_picking"], optional = true }
+bevy_ui_widgets = { version = "0.20.1", optional = true }
+crossterm = { version = "0.29.0", features = ["osc52"], optional = true }
+ratatui-crossterm = { version = "0.1.2", optional = true }
+ratatui-textarea = { version = "0.9.5", default-features = false, optional = true }
+ratatui-widgets = { version = "0.3.2", optional = true }
+tui-scrollview = { version = "0.6.8", optional = true }
+unicode-segmentation = { version = "1.13.3", optional = true }
+unicode-width = { version = "0.2.3", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy_clipboard = { version = "0.20.1", optional = true }
+bevy_render = { version = "0.20.1", features = ["webgpu"], optional = true }
+console_error_panic_hook = { version = "0.1.7", optional = true }
+critical-section = { version = "1.2.0", features = ["std"], optional = true }
+ratzilla = { version = "0.3.1", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+wasm-bindgen-futures = { version = "0.4.80", optional = true }
+web-sys = { version = "0.3.107", optional = true, features = [
+  "AddEventListenerOptions",
+  "CanvasRenderingContext2d",
+  "ClipboardEvent",
+  "Clipboard",
+  "CustomEvent",
+  "CssStyleDeclaration",
+  "CustomEventInit",
+  "DataTransfer",
+  "Document",
+  "Element",
+  "Event",
+  "EventTarget",
+  "FontFaceSet",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "ImageData",
+  "KeyboardEvent",
+  "MouseEvent",
+  "Navigator",
+  "PointerEvent",
+  "WheelEvent",
+  "Window",
+  "console",
+] }
+
+[dev-dependencies]
+plurimus = { path = ".", default-features = false, features = ["test-util"] }
+insta = "1.49.0"
+tempfile = "3.27.0"
+ratatui-widgets = "0.3.2"
+bevy_app = { version = "0.20.1", features = ["reflect_auto_register"] }
+bevy_asset = "0.20.1"
+bevy_core_pipeline = "0.20.1"
+# The animated_mesh example's skinned fox.
+bevy_animation = "0.20.1"
+bevy_gltf = { version = "0.20.1", features = ["bevy_animation"] }
+bevy_image = { version = "0.20.1", features = ["jpeg", "png"] }
+bevy_light = "0.20.1"
+bevy_mesh = "0.20.1"
+bevy_pbr = { version = "0.20.1", features = ["bevy_gltf"] }
+bevy_shape = "0.20.1"
+bevy_tasks = "0.20.1"
+bevy_transform = "0.20.1"
+bevy_ui = { version = "0.20.1", default-features = false, features = ["bevy_picking"] }
+bevy_world_serialization = "0.20.1"
+# The todo example's --desktop window.
+bevy_a11y = "0.20.1"
+bevy_diagnostic = "0.20.1"
+bevy_log = "0.20.1"
+bevy_render = "0.20.1"
+bevy_sprite_render = "0.20.1"
+bevy_text = { version = "0.20.1", default-features = false, features = ["default_font"] }
+bevy_ui_render = "0.20.1"
+bevy_winit = "0.20.1"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# A browser downloads the web example, so its build trades speed for size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs_plurimus)"] }
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Nursery is not enabled as a group: redundant_pub_crate would rewrite the
+# module idiom, and suboptimal_flops would change floating-point results.
+# Two of its lints are selected by hand.
+missing_const_for_fn = "warn"
+redundant_clone = "warn"
+
+# Only the presenter writes to the terminal, so a print is a bug; and a hash
+# type iterates in no fixed order, which draws and picks must never rest on.
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+iter_over_hash_type = "warn"
+
+# A terminal renderer narrows f32 world coordinates to u16 cells and
+# luminance to u8. These casts are the crate's job, not an oversight, so
+# the question of whether one is clamped belongs to review.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+
+# Bevy system parameters are values by construction, and every crate here
+# is dense with them.
+needless_pass_by_value = "allow"
+
+# Query types are genuinely that shape.
+type_complexity = "allow"
+
+# A two-arm match on a bool is a value match; house style.
+match_bool = "allow"
+
+# Layout and scroll values are exact at one pixel per cell, and the tests
+# assert those exact values; a tolerance would weaken them. The one
+# production comparison is against a sentinel and carries its own expect.
+float_cmp = "allow"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "mesh"
+path = "tests/mesh/main.rs"
+required-features = ["3d"]
+
+[[test]]
+name = "node"
+path = "tests/node/main.rs"
+required-features = ["ui"]
+
+[[test]]
+name = "sprite"
+path = "tests/sprite/main.rs"
+required-features = ["2d"]
+
+[[test]]
+name = "ui"
+path = "tests/ui/main.rs"
+required-features = ["ui"]
+
+[[test]]
+name = "web"
+path = "tests/web/main.rs"
+required-features = ["web"]
+
+[[test]]
+name = "widgets"
+path = "tests/widgets/main.rs"
+required-features = ["ui"]
+
+[[example]]
+name = "basic"
+required-features = ["crossterm"]
+test = true
+
+[[example]]
+name = "headless"
+test = true
+
+[[example]]
+name = "widgets"
+required-features = ["ui"]
+test = true
+
+[[example]]
+name = "todo"
+required-features = ["ui"]
+test = true
+
+[[example]]
+name = "table"
+required-features = ["ui"]
+test = true
+
+[[example]]
+name = "tabs"
+required-features = ["ui"]
+test = true
+
+[[example]]
+name = "pong"
+required-features = ["ui", "2d"]
+test = true
+
+[[example]]
+name = "ratman"
+required-features = ["ui", "2d"]
+test = true
+
+[[example]]
+name = "web"
+required-features = ["web", "ui"]
+test = true
+
+[[example]]
+name = "lander"
+required-features = ["ui", "3d"]
+test = true
+
+[[example]]
+name = "animated_mesh"
+required-features = ["crossterm", "3d"]
+test = true

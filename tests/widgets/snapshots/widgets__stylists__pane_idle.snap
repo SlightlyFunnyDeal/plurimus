@@ -1,0 +1,12 @@
+---
+source: tests/widgets/stylists.rs
+expression: "&idle"
+---
+┌side────┐
+│ [ hi ] │
+└────────┘
+--
+aaaaaaaaaa
+aaaaaaaaaa
+aaaaaaaaaa
+a: fg:Some(Reset) bg:Some(Reset) mods:NONE

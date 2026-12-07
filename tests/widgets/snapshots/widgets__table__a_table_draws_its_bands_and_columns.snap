@@ -1,0 +1,10 @@
+---
+source: tests/widgets/table.rs
+expression: composed_frame(&app)
+---
+name   date         
+ann    may          
+bo     jun          
+cy     jul          
+                    
+total  3

@@ -1,0 +1,9 @@
+---
+source: tests/widgets/menu.rs
+expression: composed_frame(&app)
+---
+ [ File ]           
+ ┌──────┐           
+u│ Open │er under   
+ │ Save │           
+ └──────┘

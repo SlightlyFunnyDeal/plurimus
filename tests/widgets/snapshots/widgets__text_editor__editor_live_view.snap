@@ -1,0 +1,5 @@
+---
+source: tests/widgets/text_editor.rs
+expression: composed_frame(&app)
+---
+hi

@@ -1,0 +1,9 @@
+---
+source: tests/widgets/tab_bar_looks.rs
+expression: "render_vertical(9, 5,\nTabBarLook::default().with_divider(Some(\"─────────\".into())))"
+---
+ Diary   
+─────────
+ Plan    
+─────────
+ Foods

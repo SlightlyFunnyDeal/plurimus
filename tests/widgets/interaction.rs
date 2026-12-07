@@ -1,0 +1,198 @@
+//! Interaction and focus-stack integration tests, fully headless.
+
+use bevy_app::App;
+use bevy_ecs::entity::Entity;
+use bevy_ecs::prelude::{On, ResMut, Resource};
+use bevy_input_focus::InputFocus;
+use bevy_input_focus::tab_navigation::TabIndex;
+use plurimus::bevy_picking::events::PointerClick;
+use plurimus::input::MouseButton;
+use plurimus::ratatui_core::layout::Rect;
+use plurimus::ratatui_widgets::paragraph::Paragraph;
+use plurimus::render::{CorePlugin, TerminalCamera};
+use plurimus::terminal::TerminalSize;
+use plurimus::testing::{
+    click_button, move_to, press_at, release_at, send_focus, send_press_at, write_move_to,
+    write_press_at,
+};
+use plurimus::ui::{Hovered, Pressed, ValueChange};
+use plurimus::widget::{Hidden, Propagate, UiArea, UiWidget};
+use plurimus::widgets::{Slider, SliderRange, SliderValue, WidgetsPlugin, slider_self_update};
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((CorePlugin, WidgetsPlugin));
+    app.insert_resource(TerminalSize::new(20, 6));
+    app
+}
+
+#[test]
+fn hover_tracks_cursor_over_computed_area() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    let widget = app
+        .world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("btn")),
+            UiArea::Fixed(Rect::new(2, 1, 5, 1)),
+            Hovered::default(),
+        ))
+        .id();
+
+    move_to(&mut app, 3, 1);
+    assert_eq!(app.world().get::<Hovered>(widget), Some(&Hovered(true)));
+
+    move_to(&mut app, 0, 0);
+    assert_eq!(app.world().get::<Hovered>(widget), Some(&Hovered(false)));
+}
+
+fn spawn_slider(app: &mut App) -> Entity {
+    let slider = app
+        .world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("track")),
+            UiArea::Fixed(Rect::new(0, 0, 10, 1)),
+            Slider::default(),
+            SliderRange::new(0.0, 100.0),
+            SliderValue(50.0),
+            Hovered::default(),
+        ))
+        .id();
+    app.world_mut()
+        .entity_mut(slider)
+        .observe(slider_self_update);
+    slider
+}
+
+#[test]
+fn press_lands_when_the_cursor_leaves_in_the_same_frame() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    let slider = spawn_slider(&mut app);
+
+    write_press_at(&mut app, 9, 0);
+    write_move_to(&mut app, 18, 4);
+    app.update();
+
+    assert!(app.world().get::<Pressed>(slider).is_some());
+    let value = value(&app, slider);
+    assert!(
+        (value - 100.0).abs() < f32::EPSILON,
+        "seeks to the press cell"
+    );
+}
+
+#[test]
+fn press_outside_is_not_delivered_when_the_cursor_arrives_later() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    let slider = spawn_slider(&mut app);
+
+    write_press_at(&mut app, 25, 6);
+    write_move_to(&mut app, 5, 0);
+    app.update();
+
+    assert!(app.world().get::<Pressed>(slider).is_none());
+    let value = value(&app, slider);
+    assert!(
+        (value - 50.0).abs() < f32::EPSILON,
+        "untouched by an outside press"
+    );
+}
+
+#[test]
+fn hidden_widget_ignores_pointer_until_unhidden() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    let widget = app
+        .world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("btn")),
+            UiArea::Fixed(Rect::new(2, 1, 5, 1)),
+            Hovered::default(),
+            Propagate(Hidden),
+        ))
+        .id();
+
+    move_to(&mut app, 3, 1);
+    assert_eq!(app.world().get::<Hovered>(widget), Some(&Hovered(false)));
+
+    app.world_mut()
+        .entity_mut(widget)
+        .remove::<Propagate<Hidden>>();
+    app.update();
+    assert_eq!(app.world().get::<Hovered>(widget), Some(&Hovered(true)));
+}
+
+#[derive(Resource, Default)]
+struct Clicks(u32);
+
+#[test]
+fn click_presses_focuses_and_triggers() {
+    let mut app = app();
+    app.init_resource::<Clicks>();
+    app.world_mut().spawn(TerminalCamera::default());
+    let widget = app
+        .world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("btn")),
+            UiArea::Fixed(Rect::new(2, 1, 5, 1)),
+            Hovered::default(),
+            TabIndex(0),
+        ))
+        .id();
+    app.world_mut()
+        .entity_mut(widget)
+        .observe(|_click: On<PointerClick>, mut clicks: ResMut<Clicks>| clicks.0 += 1);
+
+    press_at(&mut app, 3, 1);
+    assert!(app.world().get::<Pressed>(widget).is_some());
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(widget));
+
+    release_at(&mut app, 3, 1);
+    assert!(app.world().get::<Pressed>(widget).is_none());
+    assert_eq!(app.world().resource::<Clicks>().0, 1);
+}
+
+#[derive(Resource, Default)]
+struct FinalValues(Vec<f32>);
+
+// The drag's own changes are not final, so the one final change is the
+// cancel's, and an app committing on `is_final` still gets to.
+#[test]
+fn a_drag_cut_off_by_a_focus_loss_commits_where_it_reached() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    app.init_resource::<FinalValues>();
+    let slider = spawn_slider(&mut app);
+    app.world_mut().entity_mut(slider).observe(
+        |change: On<ValueChange<f32>>, mut finals: ResMut<FinalValues>| {
+            if change.is_final {
+                finals.0.push(change.value);
+            }
+        },
+    );
+
+    send_press_at(&mut app, 0, 0);
+    move_to(&mut app, 9, 0);
+    send_focus(&mut app, false);
+
+    assert!(app.world().get::<Pressed>(slider).is_none());
+    assert_eq!(app.world().resource::<FinalValues>().0, [100.0]);
+}
+
+fn value(app: &App, slider: Entity) -> f32 {
+    app.world().get::<SliderValue>(slider).unwrap().0
+}
+
+#[test]
+fn a_secondary_click_neither_seeks_nor_presses_a_slider() {
+    let mut app = app();
+    app.world_mut().spawn(TerminalCamera::default());
+    let slider = spawn_slider(&mut app);
+
+    click_button(&mut app, MouseButton::Right, 9, 0);
+
+    assert!(app.world().get::<Pressed>(slider).is_none());
+    assert!((value(&app, slider) - 50.0).abs() < f32::EPSILON);
+}

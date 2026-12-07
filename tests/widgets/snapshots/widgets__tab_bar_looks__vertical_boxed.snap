@@ -1,0 +1,13 @@
+---
+source: tests/widgets/tab_bar_looks.rs
+expression: "render_vertical(9, 9, TabBarLook::default().with_border(Some(border::PLAIN)))"
+---
+┌───────┐
+│ Diary │
+└───────┘
+┌───────┐
+│ Plan  │
+└───────┘
+┌───────┐
+│ Foods │
+└───────┘

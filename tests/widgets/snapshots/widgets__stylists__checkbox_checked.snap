@@ -1,0 +1,8 @@
+---
+source: tests/widgets/stylists.rs
+expression: composed_styled_frame(&app)
+---
+[x] dark    
+--
+aaaaaaaaaaaa
+a: fg:Some(Yellow) bg:Some(Reset) mods:BOLD

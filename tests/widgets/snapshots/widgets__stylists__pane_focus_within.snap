@@ -1,0 +1,13 @@
+---
+source: tests/widgets/stylists.rs
+expression: composed_styled_frame(&app)
+---
+┌side────┐
+│ [ hi ] │
+└────────┘
+--
+aaaaaaaaaa
+abaaaaaaba
+aaaaaaaaaa
+a: fg:Some(Yellow) bg:Some(Reset) mods:BOLD
+b: fg:Some(Reset) bg:Some(Reset) mods:NONE

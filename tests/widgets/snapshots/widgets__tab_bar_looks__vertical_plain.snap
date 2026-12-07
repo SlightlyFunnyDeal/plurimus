@@ -1,0 +1,7 @@
+---
+source: tests/widgets/tab_bar_looks.rs
+expression: "render_vertical(9, 3, TabBarLook::default())"
+---
+ Diary   
+ Plan    
+ Foods

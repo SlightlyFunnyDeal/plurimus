@@ -1,0 +1,15 @@
+#!/bin/sh
+# Formats staged markdown with biome; CI does not check formatting. Enable with:
+#   git config core.hooksPath .githooks
+set -eu
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.md')
+[ -n "$staged" ] || exit 0
+
+if ! command -v biome >/dev/null 2>&1; then
+  echo "pre-commit: biome not found, markdown left unformatted" >&2
+  exit 0
+fi
+
+printf '%s\n' "$staged" | tr '\n' '\0' | xargs -0 biome format --write --no-errors-on-unmatched
+printf '%s\n' "$staged" | tr '\n' '\0' | xargs -0 git add

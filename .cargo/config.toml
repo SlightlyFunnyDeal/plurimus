@@ -1,0 +1,6 @@
+[alias]
+lint = "clippy --all-targets --all-features"
+checkall = "check --all-features"
+testall = "test --all-features"
+nt = "nextest run --all-features"
+cov = "llvm-cov --all-features --summary-only"
