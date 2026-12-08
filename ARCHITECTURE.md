@@ -211,8 +211,9 @@ one binary per module, and every example compiles as a test. CI checks
 formatting, runs clippy and rustdoc with warnings denied, and runs the tests,
 which also fail on an orphaned snapshot. It builds every feature alone and
 checks that the render stack stays under `3d` and the terminal under
-`crossterm`. It also checks the wasm target, the minimum Rust version, the
-package as crates.io receives it, the docs as docs.rs builds them, typos,
-cargo-deny, cargo-shear and the workflows themselves. It runs on every change
-and once a day, and reports coverage without failing on it. The 3d tests need a
-GPU and run by hand.
+`crossterm`. It compares the public API with the latest release, so a
+breaking change fails. It also checks the wasm target, the minimum Rust
+version, the package as crates.io receives it, the docs as docs.rs builds them,
+typos, cargo-deny, cargo-shear and the workflows themselves. It runs on every
+change and once a day, and reports coverage without failing on it. The 3d tests
+need a GPU and run by hand.
