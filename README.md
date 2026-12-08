@@ -17,8 +17,7 @@ contribute to a frame, and one presenter writes only the cells that changed.
 sidebar and a minimap can be three cameras. The cell model and the widgets come
 from ratatui.
 
-[Try ratman and the lander in the browser.][Demos] The design is described in
-[ARCHITECTURE.md][Architecture].
+The design is described in [ARCHITECTURE.md][Architecture].
 
 ## Features
 
@@ -170,6 +169,8 @@ For another example, change the name and features, and open its directory on the
 server. The lander needs hardware WebGPU. Chrome on Linux falls back to software
 rendering unless you start it with
 `--enable-unsafe-webgpu --enable-features=Vulkan`.
+
+[Try ratman and the lander in the browser.][Demos]
 
 ## Requirements
 
