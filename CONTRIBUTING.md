@@ -32,6 +32,7 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo insta test --all-features --unreferenced reject --test-runner cargo-test
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
+cargo semver-checks --all-features --release-type minor
 
 cargo hack check --each-feature
 cargo check --no-default-features --examples
@@ -52,8 +53,8 @@ cargo shear --deny-warnings
 zizmor .github/workflows
 ```
 
-Besides rustup, you need `cargo-hack`, `cargo-insta`, `typos-cli`,
-`cargo-deny`, `cargo-shear` and [zizmor](https://docs.zizmor.sh). The two
+Besides rustup, you need `cargo-hack`, `cargo-insta`, `cargo-semver-checks`,
+`typos-cli`, `cargo-deny`, `cargo-shear` and [zizmor](https://docs.zizmor.sh). The two
 `cargo tree` lines check that the render stack stays under `3d` and the
 terminal under `crossterm`. CI also builds the docs on nightly the way docs.rs
 does, and runs daily. CI has no GPU, so if you change the 3d stack, run the GPU tests
