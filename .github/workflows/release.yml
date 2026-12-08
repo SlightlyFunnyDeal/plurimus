@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      checks: read
+      actions: read
     outputs:
       commit: ${{ steps.check.outputs.commit }}
 
