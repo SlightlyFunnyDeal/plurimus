@@ -83,7 +83,7 @@ under `[Unreleased]`, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/
 form, saying what the software now does differently. If your change alters an
 entry that hasn't been released yet, edit that entry instead of adding one.
 
-A pull request merges once a code owner approves it and the checks pass.
+A maintainer merges a pull request once its checks pass.
 
 ## Releasing
 
