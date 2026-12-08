@@ -85,6 +85,23 @@ entry that hasn't been released yet, edit that entry instead of adding one.
 
 A pull request merges once a code owner approves it and the checks pass.
 
+## Releasing
+
+Releases are published from GitHub Actions, without a crates.io token:
+
+1. Open a release pull request that sets the new version in `Cargo.toml` and
+   moves the `[Unreleased]` entries under a `## [X.Y.Z] - YYYY-MM-DD` heading.
+   Merge it, and wait for its CI run on `main` to pass.
+2. Tag that commit with a signed tag and push it:
+   `git tag -s vX.Y.Z -m "plurimus X.Y.Z"`, then `git push origin vX.Y.Z`.
+3. The release workflow checks that the tag matches the version, is signed by
+   the maintainer, points at a commit on `main` whose CI passed, and has a
+   changelog section. It then publishes to crates.io and creates the GitHub
+   release with that section as its notes.
+
+If the push started no run, or the run failed because CI had not finished, run
+the release workflow by hand from the tag ("Use workflow from" the tag).
+
 ## License
 
 Unless you explicitly state otherwise, any contribution intentionally submitted
