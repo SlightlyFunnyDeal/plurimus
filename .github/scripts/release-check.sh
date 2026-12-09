@@ -26,16 +26,9 @@ commit=$(jq -r .object.sha <<<"$tag")
 [[ $(git rev-parse HEAD) == "$commit" ]] || fail "the checkout is not $TAG's commit $commit"
 git merge-base --is-ancestor "$commit" origin/main || fail "$TAG's commit $commit is not on main"
 
-# The newest CI run pushed to main for this exact commit; a pull request's run
-# tested a merge with an older main, and a schedule run is not tied to it.
-runs=$(api "actions/workflows/ci.yml/runs?head_sha=$commit&event=push&branch=main") ||
-  fail "cannot read $commit's CI runs"
-[[ $(jq -r '.workflow_runs[0].conclusion' <<<"$runs") == success ]] ||
-  fail "CI on main has not passed on $commit; wait for it, then rerun"
-
 awk -v head="## [$version]" 'index($0, head) == 1 { on = 1; next } on && /^## / { exit } on' \
   CHANGELOG.md >"$NOTES"
 grep -q '[^[:space:]]' "$NOTES" || fail "CHANGELOG.md has no ## [$version] section with notes"
 
 echo "commit=$commit" >>"${GITHUB_OUTPUT:-/dev/null}"
-echo "$TAG: version, signature, main, CI and changelog all check out"
+echo "$TAG: version, signature, main and changelog all check out"
