@@ -11,7 +11,7 @@ use unicode_width::UnicodeWidthStr;
 ///
 /// Set app-wide as [`UiTheme::overflow`](crate::ui::style::UiTheme::overflow), and
 /// applied through [`TextOverflow::fit`], which a widget family outside this
-/// workspace calls to cut the way the stock widgets do.
+/// crate calls to cut the way the stock widgets do.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TextOverflow {

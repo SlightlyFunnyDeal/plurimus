@@ -43,7 +43,7 @@ pub enum UiArea {
 /// Where a widget sits in the one draw and pick order, lowest first.
 ///
 /// `ui` writes it once a frame from the entity tree, so read it
-/// rather than write it wherever that crate is installed. Zero is a widget
+/// rather than write it wherever `ui` is on. Zero is a widget
 /// not placed in the order yet - one spawned after it was built, or any
 /// widget where nothing builds it - which sorts beneath every placed one,
 /// equal positions falling back to the entity.

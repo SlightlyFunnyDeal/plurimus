@@ -1,4 +1,4 @@
-# The README's recording. Re-render from the workspace root:
+# The README's recording. Re-render from the repository root:
 #   vhs examples/animated_mesh/demo.tape
 #   ffmpeg -y -i target/animated_mesh.mp4 -vf "fps=10,split[a][b];\
 #     [a]palettegen=stats_mode=diff:max_colors=128[p];\

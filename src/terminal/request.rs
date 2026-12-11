@@ -14,7 +14,7 @@ use bevy_ecs::prelude::{Message, MessageReader, ResMut, Resource, SystemSet};
 /// Best-effort by nature. A backend that cannot serve a variant drops it,
 /// and nothing here can be confirmed - OSC 52 has no acknowledgement - so a
 /// request is sent rather than done. Which variants a backend honors, and
-/// what it needs enabling first, is the backend crate's documentation:
+/// what it needs enabling first, is the backend's documentation:
 /// the crossterm backend gates copying behind `CrosstermPlugin::clipboard`
 /// and drops a copy too large for one escape sequence.
 ///
@@ -59,7 +59,7 @@ impl TerminalRequest {
 /// selection a moment later. What it does promise is one answer to "what
 /// was last copied" for every widget that asks, which is the thing none of
 /// them could arrange for itself while [`TerminalRequest`] stays one-way.
-/// Whether a widget asks is its own business: in this workspace both of
+/// Whether a widget asks is its own business: in this crate both of
 /// `widgets`' text widgets do.
 ///
 /// Only [`ClipboardTarget::Clipboard`] lands here.

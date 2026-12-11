@@ -205,7 +205,7 @@ cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 
-# Bevy system parameters are values by construction, and every crate here
+# Bevy system parameters are values by construction, and this crate
 # is dense with them.
 needless_pass_by_value = "allow"
 
