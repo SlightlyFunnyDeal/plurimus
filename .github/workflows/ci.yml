@@ -180,7 +180,7 @@ jobs:
       - name: Check
         run: cargo check --all-features
 
-      - name: Check the browser crate
+      - name: Check the web feature
         run: cargo check --target wasm32-unknown-unknown --no-default-features --features web
 
   # The web backend's browser half compiles only for wasm32, so the native

@@ -1,4 +1,4 @@
-# The README's recording. Re-render from the workspace root:
+# The README's recording. Re-render from the repository root:
 #   vhs examples/pong/demo.tape
 
 Output examples/pong/demo.gif

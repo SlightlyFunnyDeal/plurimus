@@ -1,6 +1,6 @@
 //! Every stock pipeline places its systems in the terminal render schedule
 //! without an edge bevy would report as redundant, so an app's own schedule
-//! warnings are not buried under the workspace's.
+//! warnings are not buried under plurimus's.
 
 #![cfg(all(feature = "ui", feature = "2d"))]
 

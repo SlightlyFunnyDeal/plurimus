@@ -70,7 +70,7 @@ impl Default for PreviousFrame {
 /// the previous one and issues a single draw + flush in
 /// [`TerminalRenderSystems::Present`].
 ///
-/// Backend crates add this with their concrete backend; a headless or
+/// Each backend adds this with its concrete backend; a headless or
 /// custom presenter can add it with any [`Backend`] implementation.
 ///
 /// # Panics

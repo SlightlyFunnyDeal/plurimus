@@ -5,7 +5,7 @@
 //! the only place [`MainWorld`](bevy_extract::MainWorld) is reachable, then
 //! [`TerminalRender`], whose [`TerminalRenderSystems`] phases apply what
 //! extraction spawned, chain rasterize into composite into present, and
-//! despawn the frame's temporaries. Pipeline crates never reach into the
+//! despawn the frame's temporaries. Pipelines never reach into the
 //! sub-app themselves - they register through [`TerminalRenderAppExt`], which
 //! is what keeps the sub-app's internals private to this crate.
 
