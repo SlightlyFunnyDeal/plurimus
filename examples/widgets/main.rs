@@ -3,13 +3,15 @@
 //! layout on the right. Tab/Shift-Tab and arrows move focus (the pane
 //! holding focus highlights its border), Enter/Space activates, arrows
 //! adjust the focused slider and walk open menus, the mouse
-//! hovers/clicks/drags, the menu resets the demo or disables every
-//! widget, `t` with nothing focused raises a toast, Esc unfocuses and then
-//! closes the newest toast, `q` with nothing focused or ctrl-c quits.
+//! hovers/clicks/drags, the menu resets the demo, disables every widget or
+//! opens a modal dialog, `t` with nothing focused raises a toast, Esc
+//! unfocuses and then closes the newest toast, `q` with nothing focused or
+//! ctrl-c quits.
 //!
 //! Laid out for a terminal of roughly 80x30 or larger.
 
 mod bevy_ui_side;
+mod dialog;
 mod themed;
 mod toasts;
 
@@ -113,6 +115,7 @@ fn add_demo(app: &mut App) {
     themed::add_themed_side(app);
     bevy_ui_side::add_bevy_ui_side(app);
     toasts::add_toasts(app);
+    dialog::add_dialog(app);
 }
 
 fn spawn_cameras(mut commands: Commands) {

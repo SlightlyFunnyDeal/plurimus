@@ -427,6 +427,9 @@ fn spawn_menu(commands: &mut Commands, root: Entity) {
     commands
         .spawn((menu_item(DISABLE_ITEM), ChildOf(popup)))
         .observe(crate::toggle_disabled);
+    commands
+        .spawn((menu_item("dialog"), ChildOf(popup)))
+        .observe(crate::dialog::open_dialog);
     commands.spawn((menu_item("quit"), ChildOf(popup))).observe(
         |_on: On<Activate>, mut exit: MessageWriter<AppExit>| {
             exit.write(AppExit::Success);

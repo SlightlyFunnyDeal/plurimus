@@ -27,7 +27,7 @@ use crate::{
     BevyUiCamera, CHECKBOX_LABEL, DemoState, FIELD_TEXT, RADIO_LABELS, SLIDER_KEY_STEP,
     SLIDER_START, spawn_cameras,
 };
-use style::{IDLE_BORDER, NORMAL};
+pub(crate) use style::{IDLE_BORDER, NORMAL};
 
 const BUTTON_TAB_INDEX: i32 = 10;
 const SLIDER_TAB_INDEX: i32 = 11;
