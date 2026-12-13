@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+Toasts, and modals that shield only what is stacked beneath them.
+
 ### Added
 
 - Toasts in `widgets`: short messages stacked in a corner that never take
