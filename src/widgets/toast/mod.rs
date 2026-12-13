@@ -35,6 +35,8 @@ use bevy_ui::widget::Text;
 use bevy_ui::{AlignItems, FlexDirection, Node, PositionType, UiRect, Val};
 
 use crate::bevy_picking::Pickable;
+use crate::bevy_picking::events::PointerClick;
+use crate::ui::modal::ModalExempt;
 use crate::ui::stack::GlobalZIndex;
 
 pub use theme::{ToastKind, ToastLook, ToastTheme};
@@ -46,8 +48,13 @@ pub use theme::{ToastKind, ToastLook, ToastTheme};
 /// Its life is fixed when it is inserted: its kind's, from [`ToastTheme`],
 /// unless [`Toast::lasting`] or [`Toast::sticky`] says otherwise. Inserting
 /// a `Toast` again restarts it, as the newest.
+///
+/// A click on it dismisses it, and reaches it over an open modal too
+/// without closing the modal. A toast given [`Pickable::IGNORE`] is passed
+/// through instead: clicks reach what lies beneath, and under an open modal
+/// the barrier, as anywhere outside the modal.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[require(Node = toast_node(), ToastKind = ToastKind::INFO)]
+#[require(Node = toast_node(), ToastKind = ToastKind::INFO, ModalExempt)]
 pub struct Toast {
     life: Life,
     started: Duration,
@@ -135,6 +142,8 @@ pub enum ToastDismissCause {
     Expired,
     /// Its stack was over its cap, and it was the oldest.
     Evicted,
+    /// It was clicked.
+    Clicked,
 }
 
 /// A toast of `kind` saying `message`: spawn it as a child of a
@@ -156,7 +165,7 @@ pub fn toast(kind: ToastKind, message: impl Into<String>) -> impl Bundle {
     (
         Toast::default(),
         kind,
-        bevy_ecs::children![(Text::new(message), ToastText)],
+        bevy_ecs::children![(Text::new(message), ToastText, Pickable::IGNORE)],
     )
 }
 
@@ -187,6 +196,7 @@ struct ToastText;
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<ToastTheme>();
     app.add_observer(start_toast);
+    app.add_observer(click_toast);
     // Before layout, so a toast is gone in the frame it leaves; the cap
     // counts after expiry has despawned, so no toast leaves twice. Styling
     // here rather than in `Update` colours a toast spawned anywhere in
@@ -224,6 +234,19 @@ fn start_toast(
     toast.told = *told;
     toast.started = time.elapsed();
     toast.deadline = life.map(|life| toast.started.saturating_add(life));
+}
+
+// An action's button stops its own click, so only a click on the toast
+// itself, or on content that lets it through, reaches here.
+fn click_toast(
+    mut click: On<PointerClick>,
+    toasts: Query<(), bevy_ecs::prelude::With<Toast>>,
+    mut commands: Commands,
+) {
+    if toasts.contains(click.entity) {
+        click.propagate(false);
+        dismiss(&mut commands, click.entity, ToastDismissCause::Clicked);
+    }
 }
 
 fn dismiss(commands: &mut Commands, entity: Entity, cause: ToastDismissCause) {

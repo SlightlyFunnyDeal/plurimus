@@ -6,6 +6,7 @@ use bevy_time::{Real, Time};
 use bevy_ui::{BorderColor, ComputedNode, Node, PositionType, UiRect, Val};
 
 use super::{Toast, ToastKind, ToastTheme};
+use crate::bevy_picking::Pickable;
 use crate::terminal::CellSize;
 
 /// The run itself: a node lying over its toast's bottom border, with only
@@ -36,6 +37,7 @@ pub(super) fn sync_countdowns(
                         ..Node::default()
                     },
                     BorderColor::all(theme.look(*kind).countdown),
+                    Pickable::IGNORE,
                     ChildOf(toast),
                 ));
             }

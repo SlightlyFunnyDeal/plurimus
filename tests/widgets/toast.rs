@@ -12,12 +12,18 @@ use bevy_text::TextColor;
 use bevy_time::TimeUpdateStrategy;
 use bevy_ui::{BackgroundColor, BorderColor};
 use plurimus::TerminalPlugins;
+use plurimus::bevy_picking::Pickable;
+use plurimus::bevy_picking::events::PointerClick;
+use plurimus::ratatui_core::layout::Rect;
 use plurimus::ratatui_core::style::Color as CellColor;
+use plurimus::ratatui_widgets::paragraph::Paragraph;
 use plurimus::render::TerminalCamera;
 use plurimus::terminal::TerminalSize;
-use plurimus::testing::{composed_buffer, composed_frame};
+use plurimus::testing::{click, composed_buffer, composed_frame, scroll_at};
+use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
 use plurimus::ui::node::ComputedNodeRect;
 use plurimus::ui::style::StylistDisabled;
+use plurimus::widget::{UiArea, UiWidget};
 use plurimus::widgets::{
     Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, toast,
 };
@@ -501,4 +507,156 @@ fn a_countdown_on_a_cell_s_edge_is_not_a_cell_short() {
     seconds(&mut app, 16);
 
     assert_eq!(run_cells(&app, toast), 7, "{}", composed_frame(&app));
+}
+
+#[derive(Resource, Default)]
+struct ModalDismissals(Vec<DismissCause>);
+
+#[derive(Resource, Default)]
+struct Clicks(Vec<Entity>);
+
+/// A modal over `area`, recording what dismisses it and closing on it.
+fn modal(app: &mut App, area: Rect) -> Entity {
+    app.init_resource::<ModalDismissals>();
+    app.add_observer(
+        |dismiss: On<ModalDismiss>,
+         mut log: ResMut<ModalDismissals>,
+         mut commands: bevy_ecs::prelude::Commands| {
+            log.0.push(dismiss.cause);
+            commands.entity(dismiss.entity).remove::<ModalOpen>();
+        },
+    );
+    app.world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("modal")),
+            UiArea::Fixed(area),
+            ModalOpen,
+        ))
+        .id()
+}
+
+/// A full-terminal node beneath everything, recording the clicks it gets.
+fn ground(app: &mut App) -> Entity {
+    app.init_resource::<Clicks>();
+    app.world_mut()
+        .spawn(bevy_ui::Node {
+            width: bevy_ui::Val::Percent(100.0),
+            height: bevy_ui::Val::Percent(100.0),
+            ..bevy_ui::Node::default()
+        })
+        .observe(|click: On<PointerClick>, mut log: ResMut<Clicks>| {
+            log.0.push(click.entity);
+        })
+        .id()
+}
+
+/// A cell inside `toast`'s message.
+fn inside(app: &App, toast: Entity) -> (u16, u16) {
+    let content = app.world().get::<ComputedNodeRect>(toast).unwrap().content;
+    (content.x, content.y)
+}
+
+fn modal_dismissals(app: &App) -> Vec<DismissCause> {
+    app.world()
+        .get_resource::<ModalDismissals>()
+        .map(|log| log.0.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_click_dismisses_a_toast() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    click(&mut app, x, y);
+
+    assert!(app.world().get_entity(said).is_err());
+    assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
+}
+
+#[test]
+fn a_toast_that_ignores_the_pointer_lets_a_click_through() {
+    let mut app = app();
+    let ground = ground(&mut app);
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    app.world_mut().entity_mut(said).insert(Pickable::IGNORE);
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    click(&mut app, x, y);
+
+    assert!(app.world().get_entity(said).is_ok());
+    assert_eq!(app.world().resource::<Clicks>().0, vec![ground]);
+}
+
+#[test]
+fn a_click_reaches_a_toast_beside_an_open_modal_and_leaves_it_open() {
+    let mut app = app();
+    let ground = ground(&mut app);
+    let modal = modal(&mut app, Rect::new(0, 0, 20, 6));
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    click(&mut app, x, y);
+
+    assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
+    assert!(app.world().entity(modal).contains::<ModalOpen>());
+    assert_eq!(modal_dismissals(&app), []);
+    assert!(!app.world().resource::<Clicks>().0.contains(&ground));
+}
+
+#[test]
+fn a_click_reaches_a_toast_over_an_open_modal_and_leaves_it_open() {
+    let mut app = app();
+    let modal = modal(&mut app, Rect::new(0, 0, 40, 12));
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    click(&mut app, x, y);
+
+    assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
+    assert!(app.world().entity(modal).contains::<ModalOpen>());
+}
+
+#[test]
+fn under_an_open_modal_a_toast_that_ignores_the_pointer_gives_way_to_the_barrier() {
+    let mut app = app();
+    let ground = ground(&mut app);
+    let modal = modal(&mut app, Rect::new(0, 0, 20, 6));
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    app.world_mut().entity_mut(said).insert(Pickable::IGNORE);
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    click(&mut app, x, y);
+
+    assert!(app.world().get_entity(said).is_ok());
+    assert!(!app.world().entity(modal).contains::<ModalOpen>());
+    assert_eq!(modal_dismissals(&app), vec![DismissCause::Press]);
+    assert!(!app.world().resource::<Clicks>().0.contains(&ground));
+}
+
+#[test]
+fn a_wheel_tick_over_a_toast_leaves_an_open_modal_open() {
+    let mut app = app();
+    let modal = modal(&mut app, Rect::new(0, 0, 20, 6));
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "failed");
+    seconds(&mut app, 2);
+
+    let (x, y) = inside(&app, said);
+    scroll_at(&mut app, x, y, 1);
+
+    assert!(app.world().entity(modal).contains::<ModalOpen>());
+    assert_eq!(modal_dismissals(&app), []);
+    assert!(app.world().get_entity(said).is_ok());
 }

@@ -9,6 +9,10 @@
 //! [`ModalityToggle`] entity outside the overlays dismisses only the modals
 //! it does not own, then lands. Every dismissal carries its
 //! [`DismissCause`], so an owner can close on a press yet survive a tick.
+//!
+//! A toast stands outside every modal: while one is open, a pointer over a
+//! pickable toast reaches that toast's subtree alone, and neither dismisses
+//! the modal nor reaches what lies beneath.
 
 use core::iter;
 
@@ -17,7 +21,9 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Query, With};
 use bevy_ecs::system::SystemParam;
 
+use crate::bevy_picking::Pickable;
 use crate::ui::interaction::ComputedWidgetArea;
+use crate::ui::node::ComputedNodeRect;
 
 /// Present on a modal overlay root while it is showing. The root's
 /// [`ComputedWidgetArea`] is the geometry that confines input: a pointer
@@ -68,10 +74,18 @@ pub enum DismissCause {
     Requested,
 }
 
+/// A node the barrier never covers: a toast, which an open modal must not
+/// shield from the pointer.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub(crate) struct ModalExempt;
+
+type Exempt = (Entity, &'static ComputedNodeRect, Option<&'static Pickable>);
+
 /// The open-modal state the picking backend and the wheel router consult.
 #[derive(SystemParam)]
 pub(crate) struct ModalGuard<'w, 's> {
     open: Query<'w, 's, (Entity, &'static ComputedWidgetArea), With<ModalOpen>>,
+    exempt: Query<'w, 's, Exempt, With<ModalExempt>>,
     parents: Query<'w, 's, &'static ChildOf>,
 }
 
@@ -81,6 +95,11 @@ impl ModalGuard<'_, '_> {
     /// overlays that do. Taking their union is what admits a submenu
     /// inside its parent, and needs no ordering among open modals.
     pub(crate) fn admits(&self, position: Position, entity: Entity) -> bool {
+        if self.is_open() && self.exempts(position) {
+            return iter::once(entity)
+                .chain(self.parents.iter_ancestors(entity))
+                .any(|ancestor| self.exempt_at(position, ancestor));
+        }
         !self.confines(position)
             || iter::once(entity)
                 .chain(self.parents.iter_ancestors(entity))
@@ -90,7 +109,7 @@ impl ModalGuard<'_, '_> {
     /// Whether a pointer at `position` closes what is open: there is an
     /// open modal, and none of them covers the position.
     pub(crate) fn dismisses(&self, position: Position) -> bool {
-        self.is_open() && !self.confines(position)
+        self.is_open() && !self.confines(position) && !self.exempts(position)
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -118,6 +137,20 @@ impl ModalGuard<'_, '_> {
             }
         }
         dismissed
+    }
+
+    // A toast the pointer passes through stands under the barrier like
+    // anything else.
+    fn exempts(&self, position: Position) -> bool {
+        self.exempt
+            .iter()
+            .any(|(entity, ..)| self.exempt_at(position, entity))
+    }
+
+    fn exempt_at(&self, position: Position, entity: Entity) -> bool {
+        self.exempt.get(entity).is_ok_and(|(_, rect, pickable)| {
+            rect.visible.contains(position) && pickable.is_none_or(|pick| pick.is_hoverable)
+        })
     }
 
     fn confines(&self, position: Position) -> bool {
