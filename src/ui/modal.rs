@@ -81,7 +81,8 @@ pub(crate) struct ModalExempt;
 
 type Exempt = (&'static ComputedNodeRect, Option<&'static Pickable>);
 
-/// Whether an exempt node is under `position` and takes the pointer.
+/// Whether an exempt node is under `position` and takes the pointer. One
+/// the pointer passes through stands under the barrier like anything else.
 fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable>)) -> bool {
     move |(rect, pickable)| {
         rect.visible.contains(position) && pickable.is_none_or(|pick| pick.is_hoverable)
@@ -146,8 +147,6 @@ impl ModalGuard<'_, '_> {
         dismissed
     }
 
-    // A toast the pointer passes through stands under the barrier like
-    // anything else.
     fn exempts(&self, position: Position) -> bool {
         self.exempt.iter().any(exempt_at(position))
     }

@@ -206,7 +206,6 @@ pub(super) fn style_toasts(
             if let Ok(mut countdown) = countdowns.get_mut(child) {
                 countdown.set_if_neq(BorderColor::all(look.countdown));
             }
-            // An action is a chip filled with the border's colour.
             if let Ok((mut ground, mut label)) = actions.get_mut(child) {
                 ground.set_if_neq(BackgroundColor(look.border));
                 label.set_if_neq(TextColor(look.background));
