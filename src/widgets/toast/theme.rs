@@ -113,10 +113,10 @@ const INFO_LOOK: ToastLook = ToastLook::new(GROUND, Color::srgb_u8(0x5f, 0x8f, 0
 ///
 /// A toast's ground, border and message, and its actions' chips, take their
 /// colours from here when it is spawned, when its kind or children change,
-/// and when the theme changes; a
-/// toast carrying [`StylistDisabled`] keeps the colours the app gives it.
-/// Its life is fixed when it is inserted, so a theme changed later leaves
-/// standing toasts' lives alone.
+/// and when the theme changes; a toast carrying
+/// [`StylistDisabled`](crate::ui::style::StylistDisabled) keeps the colours
+/// the app gives it. Its life is fixed when it is inserted, so a theme
+/// changed later leaves standing toasts' lives alone.
 ///
 /// The default gives the four stock kinds their lives - info and success
 /// 4 s, warning 8 s, error until dismissed - and fixed RGB colours on a dark
