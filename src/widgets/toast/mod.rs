@@ -19,6 +19,7 @@
 //! window.
 
 mod countdown;
+mod keys;
 mod theme;
 
 use core::time::Duration;
@@ -39,6 +40,7 @@ use crate::bevy_picking::events::PointerClick;
 use crate::ui::modal::ModalExempt;
 use crate::ui::stack::GlobalZIndex;
 
+pub use keys::{ToastKey, ToastKeys, toast_action};
 pub use theme::{ToastKind, ToastLook, ToastTheme};
 
 /// A message on screen that is not modal. It is despawned with its
@@ -144,6 +146,8 @@ pub enum ToastDismissCause {
     Evicted,
     /// It was clicked.
     Clicked,
+    /// A key of [`ToastKeys`] dismissed it, as the newest.
+    Key,
 }
 
 /// A toast of `kind` saying `message`: spawn it as a child of a
@@ -195,6 +199,8 @@ struct ToastText;
 
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<ToastTheme>();
+    app.init_resource::<ToastKeys>();
+    app.add_observer(keys::toast_keys);
     app.add_observer(start_toast);
     app.add_observer(click_toast);
     // Before layout, so a toast is gone in the frame it leaves; the cap

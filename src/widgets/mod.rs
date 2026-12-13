@@ -60,7 +60,8 @@ pub use table::{
     table_row,
 };
 pub use toast::{
-    Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, toast,
+    Toast, ToastDismissCause, ToastDismissed, ToastKey, ToastKeys, ToastKind, ToastLook,
+    ToastStack, ToastTheme, toast, toast_action,
 };
 
 pub(crate) use button::style_buttons;

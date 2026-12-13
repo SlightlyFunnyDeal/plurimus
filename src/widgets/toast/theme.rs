@@ -10,6 +10,7 @@ use bevy_text::TextColor;
 use bevy_ui::{BackgroundColor, BorderColor};
 
 use super::countdown::ToastCountdown;
+use super::keys::ToastKey;
 use super::{Toast, ToastText};
 use crate::ui::style::StylistDisabled;
 
@@ -110,8 +111,9 @@ const INFO_LOOK: ToastLook = ToastLook::new(GROUND, Color::srgb_u8(0x5f, 0x8f, 0
 /// The look of every [`ToastKind`]. A kind the theme does not name looks
 /// like [`ToastKind::INFO`].
 ///
-/// A toast's ground, border and message take their colours from here when
-/// it is spawned, when its kind changes, and when the theme changes; a
+/// A toast's ground, border and message, and its actions' chips, take their
+/// colours from here when it is spawned, when its kind or children change,
+/// and when the theme changes; a
 /// toast carrying [`StylistDisabled`] keeps the colours the app gives it.
 /// Its life is fixed when it is inserted, so a theme changed later leaves
 /// standing toasts' lives alone.
@@ -177,28 +179,37 @@ type Styled<'w> = (
     Ref<'w, ToastKind>,
     &'w mut BackgroundColor,
     &'w mut BorderColor,
-    Option<&'w Children>,
+    Option<Ref<'w, Children>>,
 );
+
+type Action = (With<ToastKey>, Without<Toast>, Without<ToastText>);
 
 pub(super) fn style_toasts(
     theme: Res<ToastTheme>,
     mut toasts: Query<Styled, (With<Toast>, Without<StylistDisabled>)>,
     mut texts: Query<&mut TextColor, With<ToastText>>,
     mut countdowns: Query<&mut BorderColor, (With<ToastCountdown>, Without<Toast>)>,
+    mut actions: Query<(&mut BackgroundColor, &mut TextColor), Action>,
 ) {
     for (kind, mut background, mut border, children) in &mut toasts {
-        if !theme.is_changed() && !kind.is_changed() {
+        let added = children.as_ref().is_some_and(DetectChanges::is_changed);
+        if !theme.is_changed() && !kind.is_changed() && !added {
             continue;
         }
         let look = theme.look(*kind);
         background.set_if_neq(BackgroundColor(look.background));
         border.set_if_neq(BorderColor::all(look.border));
-        for &child in children.into_iter().flatten() {
+        for &child in children.iter().flat_map(|children| children.iter()) {
             if let Ok(mut text) = texts.get_mut(child) {
                 text.set_if_neq(TextColor(look.text));
             }
             if let Ok(mut countdown) = countdowns.get_mut(child) {
                 countdown.set_if_neq(BorderColor::all(look.countdown));
+            }
+            // An action is a chip filled with the border's colour.
+            if let Ok((mut ground, mut label)) = actions.get_mut(child) {
+                ground.set_if_neq(BackgroundColor(look.border));
+                label.set_if_neq(TextColor(look.background));
             }
         }
     }

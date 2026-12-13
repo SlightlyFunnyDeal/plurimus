@@ -12,6 +12,7 @@ use bevy_text::TextColor;
 use bevy_time::TimeUpdateStrategy;
 use bevy_ui::{BackgroundColor, BorderColor};
 use plurimus::TerminalPlugins;
+use plurimus::bevy_input_focus::InputFocus;
 use plurimus::bevy_picking::Pickable;
 use plurimus::bevy_picking::events::PointerClick;
 use plurimus::ratatui_core::layout::Rect;
@@ -19,13 +20,19 @@ use plurimus::ratatui_core::style::Color as CellColor;
 use plurimus::ratatui_widgets::paragraph::Paragraph;
 use plurimus::render::TerminalCamera;
 use plurimus::terminal::TerminalSize;
-use plurimus::testing::{click, composed_buffer, composed_frame, scroll_at};
+use plurimus::testing::{
+    character, click, composed_buffer, composed_frame, press_key, repeat_key, scroll_at, set_focus,
+};
+use plurimus::text::text_field;
+use plurimus::ui::Activate;
+use plurimus::ui::keys::{Key, KeyBinding};
 use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
 use plurimus::ui::node::ComputedNodeRect;
 use plurimus::ui::style::StylistDisabled;
 use plurimus::widget::{UiArea, UiWidget};
 use plurimus::widgets::{
-    Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, toast,
+    Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, button,
+    toast, toast_action,
 };
 
 #[derive(Resource, Default)]
@@ -659,4 +666,196 @@ fn a_wheel_tick_over_a_toast_leaves_an_open_modal_open() {
     assert!(app.world().entity(modal).contains::<ModalOpen>());
     assert_eq!(modal_dismissals(&app), []);
     assert!(app.world().get_entity(said).is_ok());
+}
+
+#[derive(Resource, Default)]
+struct Activations(Vec<Entity>);
+
+/// A sticky toast saying `message` with a `retry` action on `r`.
+fn offering(app: &mut App, stack: Entity, message: &str) -> (Entity, Entity) {
+    if !app.world().contains_resource::<Activations>() {
+        app.init_resource::<Activations>();
+        app.add_observer(|activate: On<Activate>, mut log: ResMut<Activations>| {
+            log.0.push(activate.entity);
+        });
+    }
+    let toast = say(app, stack, ToastKind::ERROR, message);
+    let action = app
+        .world_mut()
+        .spawn((
+            toast_action("retry", KeyBinding::new(character('r'))),
+            ChildOf(toast),
+        ))
+        .id();
+    (toast, action)
+}
+
+fn activations(app: &App) -> Vec<Entity> {
+    app.world().resource::<Activations>().0.clone()
+}
+
+#[test]
+fn an_action_s_key_activates_it_on_the_newest_toast() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let (_, older) = offering(&mut app, stack, "first");
+    app.update();
+    let (newer_toast, newer) = offering(&mut app, stack, "second");
+    app.update();
+
+    press_key(&mut app, character('r'));
+
+    assert_eq!(activations(&app), vec![newer]);
+    assert_ne!(older, newer);
+    assert!(
+        app.world().get_entity(newer_toast).is_ok(),
+        "the app decides"
+    );
+}
+
+#[test]
+fn a_focused_field_keeps_an_action_s_key() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    offering(&mut app, stack, "failed");
+    let field = app.world_mut().spawn(text_field("")).id();
+    set_focus(&mut app, field);
+    app.update();
+
+    press_key(&mut app, character('r'));
+
+    assert_eq!(activations(&app), []);
+}
+
+#[test]
+fn a_click_on_an_action_activates_it_and_leaves_the_toast() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let (toast, action) = offering(&mut app, stack, "failed");
+    seconds(&mut app, 2);
+
+    let content = app.world().get::<ComputedNodeRect>(action).unwrap().content;
+    click(&mut app, content.x, content.y);
+
+    assert_eq!(activations(&app), vec![action]);
+    assert!(app.world().get_entity(toast).is_ok());
+    assert_eq!(dismissals(&app), []);
+}
+
+#[test]
+fn an_action_is_drawn_as_a_chip_in_its_toast_s_colours() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let (_, action) = offering(&mut app, stack, "failed");
+    seconds(&mut app, 2);
+
+    let content = app.world().get::<ComputedNodeRect>(action).unwrap().content;
+    let cell = &composed_buffer(&app)[(content.x, content.y)];
+    assert_eq!(cell.symbol(), "r", "{}", composed_frame(&app));
+    assert_eq!(
+        (cell.fg, cell.bg),
+        (
+            CellColor::Rgb(0x1c, 0x1c, 0x24),
+            CellColor::Rgb(0xd7, 0x5f, 0x5f)
+        )
+    );
+}
+
+#[test]
+fn tab_never_lands_on_an_action() {
+    let mut app = app();
+    let group = app
+        .world_mut()
+        .spawn((
+            bevy_input_focus::tab_navigation::TabGroup::new(0),
+            bevy_ui::Node {
+                width: bevy_ui::Val::Percent(100.0),
+                height: bevy_ui::Val::Percent(100.0),
+                ..bevy_ui::Node::default()
+            },
+        ))
+        .id();
+    let stack = stack(&mut app, 3);
+    app.world_mut().entity_mut(stack).insert(ChildOf(group));
+    let (_, action) = offering(&mut app, stack, "failed");
+    let only = app.world_mut().spawn((button("only"), ChildOf(group))).id();
+    app.update();
+
+    for _ in 0..3 {
+        press_key(&mut app, Key::Tab);
+        let focus = app.world().resource::<InputFocus>().get();
+        assert_ne!(focus, Some(action));
+        assert_eq!(focus, Some(only));
+    }
+}
+
+#[test]
+fn escape_dismisses_the_newest_toast() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    say(&mut app, stack, ToastKind::ERROR, "first");
+    app.update();
+    let newest = say(&mut app, stack, ToastKind::ERROR, "second");
+    app.update();
+
+    press_key(&mut app, Key::Escape);
+
+    assert_eq!(dismissals(&app), vec![(newest, ToastDismissCause::Key)]);
+    assert!(shows(&app, "first"));
+}
+
+#[test]
+fn a_held_escape_dismisses_nothing() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    say(&mut app, stack, ToastKind::ERROR, "failed");
+    app.update();
+
+    repeat_key(&mut app, Key::Escape);
+
+    assert_eq!(dismissals(&app), []);
+}
+
+/// Upstream's field blurs on `Escape` and lets the press go on; that press
+/// is the field's. The next reaches the toast.
+#[test]
+fn escape_from_upstream_s_field_blurs_it_before_it_dismisses() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let failed = say(&mut app, stack, ToastKind::ERROR, "failed");
+    let field = app
+        .world_mut()
+        .spawn((
+            bevy_ui::Node {
+                width: bevy_ui::Val::Px(10.0),
+                height: bevy_ui::Val::Px(1.0),
+                ..bevy_ui::Node::default()
+            },
+            plurimus::bevy_ui_widgets::TextInput,
+        ))
+        .id();
+    set_focus(&mut app, field);
+    app.update();
+
+    press_key(&mut app, Key::Escape);
+    assert_eq!(app.world().resource::<InputFocus>().get(), None);
+    assert_eq!(dismissals(&app), []);
+
+    press_key(&mut app, Key::Escape);
+    assert_eq!(dismissals(&app), vec![(failed, ToastDismissCause::Key)]);
+}
+
+/// plurimus's field leaves `Escape` unbound, so nothing wants the press.
+#[test]
+fn escape_from_a_text_field_that_ignores_it_dismisses() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let failed = say(&mut app, stack, ToastKind::ERROR, "failed");
+    let field = app.world_mut().spawn(text_field("")).id();
+    set_focus(&mut app, field);
+    app.update();
+
+    press_key(&mut app, Key::Escape);
+
+    assert_eq!(dismissals(&app), vec![(failed, ToastDismissCause::Key)]);
 }
