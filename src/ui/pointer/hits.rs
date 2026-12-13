@@ -1,6 +1,6 @@
 //! What this module does to the hits other backends report, between the
-//! backends and bevy's hover map: confine them to an open overlay, and rank
-//! `bevy_ui`'s node hits by the stack they share with widgets.
+//! backends and bevy's hover map: drop those an open overlay shields, and
+//! rank `bevy_ui`'s node hits by the stack they share with widgets.
 //!
 //! bevy's hover map merges every hit on one layer and sorts by depth, so a
 //! node hit ranked by its stack position, on the layer the widget backend

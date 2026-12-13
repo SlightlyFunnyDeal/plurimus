@@ -6,8 +6,9 @@
 //! Widgets are hit by screen rect, one `PointerHits` per terminal camera on
 //! the layer `bevy_ui` reports that camera's nodes at, each hit as deep as
 //! its place in the stack, so bevy ranks widgets and nodes as one order and
-//! `Pickable::should_block_lower` hides what is beneath either. Outside
-//! every open overlay the one hit is the `ModalBarrier`, above everything,
+//! `Pickable::should_block_lower` hides what is beneath either. While an
+//! overlay is open, only what is stacked above it is picked outside it, and
+//! where nothing is, the one hit is the `ModalBarrier`, above everything,
 //! so a press or a tick there dismisses and reaches nothing.
 
 pub(crate) mod cancel;
@@ -47,8 +48,9 @@ use crate::ui::pointer::hits::{ModalReach, stack_depth};
 /// where its widgets are reported too.
 const STACK_LAYER: f32 = 0.5;
 
-/// The one entity picked outside every open overlay: a press on it
-/// dismisses them, and nothing beneath it is reached. It refuses focus as
+/// The one entity picked outside every open overlay where nothing stacked
+/// above them is: a press on it dismisses them, and nothing beneath it is
+/// reached. It refuses focus as
 /// any `PressFocusDisabled` entity does.
 #[derive(Component, Debug, Clone, Copy)]
 #[require(PressFocusDisabled)]
@@ -192,11 +194,11 @@ pub(crate) struct Picking<'w, 's> {
 }
 
 impl Picking<'_, '_> {
-    // A disabled opener cannot activate, so exempting it would leave the
+    // A disabled opener cannot activate, so picking it would leave the
     // overlay open with the press dead. An opener is picked on the barrier's
-    // own layer, over every node on every camera.
-    // The barrier is picked on the topmost open modal's camera, so it is
-    // there wherever that modal draws, a terminal or not.
+    // own layer, over every node on every camera. The barrier is picked on
+    // the topmost open modal's camera, so it is there wherever that modal
+    // draws, a terminal or not.
     fn barrier_hit(&self, at: Position) -> Option<PointerHits> {
         let toggle = self
             .toggles

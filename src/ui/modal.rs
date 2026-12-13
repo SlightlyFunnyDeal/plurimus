@@ -2,17 +2,15 @@
 //!
 //! A modal overlay (a dialog, a palette) carries [`ModalOpen`] while it
 //! is showing, and the root's screen rect is the geometry a press and a
-//! wheel tick are both hit-tested against. A pointer outside every open
-//! modal reaches only the barrier, whose press or tick dismisses them; a
-//! pointer inside one is confined to the subtrees of the modals containing
-//! it, so nothing an overlay covers is reachable through it. A press on a
-//! [`ModalityToggle`] entity outside the overlays dismisses only the modals
-//! it does not own, then lands. Every dismissal carries its
+//! wheel tick are both hit-tested against. An open modal shields what is
+//! stacked beneath it, as it hides it: a pointer inside one reaches the
+//! subtrees of the modals containing it, and anything stacked above the
+//! topmost open modal, such as a toast, reaches the pointer anywhere. A
+//! pointer outside every open modal, over nothing stacked above them,
+//! reaches only the barrier, whose press or tick dismisses them. A press on
+//! a [`ModalityToggle`] entity outside the overlays dismisses only the
+//! modals it does not own, then lands. Every dismissal carries its
 //! [`DismissCause`], so an owner can close on a press yet survive a tick.
-//!
-//! A toast stands outside every modal: while one is open, a pointer over a
-//! pickable toast reaches that toast's subtree alone, and neither dismisses
-//! the modal nor reaches what lies beneath.
 
 use core::iter;
 
@@ -31,9 +29,9 @@ use bevy_ui::ComputedUiTargetCamera;
 /// Present on a modal overlay root while it is showing. The root's
 /// [`ComputedWidgetArea`] is the geometry that confines input, or, on a
 /// `bevy_ui` node that is not a widget, its laid-out [`ComputedNodeRect`]:
-/// a pointer inside it reaches this modal's subtree and nothing else, and
-/// one outside every open modal dismisses. Its owner removes the component
-/// when the modal closes.
+/// a pointer inside it reaches this modal's subtree and what is stacked
+/// above it, and one outside every open modal, over nothing stacked above,
+/// dismisses. Its owner removes the component when the modal closes.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ModalOpen;
 
@@ -77,11 +75,6 @@ pub enum DismissCause {
     /// The app or a widget asked, such as a close key.
     Requested,
 }
-
-/// A node the barrier never covers: a toast, which an open modal must not
-/// shield from the pointer.
-#[derive(Component, Debug, Clone, Copy, Default)]
-pub(crate) struct ModalExempt;
 
 type OpenRoot = (
     Entity,
