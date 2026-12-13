@@ -34,6 +34,7 @@ use crate::ui::interaction::{
 use crate::ui::modal::{DismissCause, ModalGuard};
 use crate::ui::pointer::hits::WheelBlock;
 use crate::ui::pointer::{cell_of, scroll_step};
+use crate::widget::ComputedUiCamera;
 
 /// Declares a widget entity's content to be `content_size` cells,
 /// windowed into the resolved area at render time by its
@@ -229,6 +230,7 @@ type WheelTargetQuery<'w, 's> = Query<
         &'static ComputedWidgetArea,
         &'static UiStackIndex,
         Option<&'static ScrollArea>,
+        &'static ComputedUiCamera,
     ),
     (With<WheelReceptive>, Without<ComputedDisabled>),
 >;
@@ -248,13 +250,15 @@ impl WheelRoute<'_, '_> {
     fn target(&self, position: Position, step: (i32, i32)) -> Option<Entity> {
         self.targets
             .iter()
-            .filter(|(entity, area, index, scroll)| {
+            .filter(|(entity, area, index, scroll, camera)| {
                 area.0.contains(position)
                     && consumes(*scroll, area.0, step)
-                    && self.modal.admits(position, *entity)
+                    && self
+                        .modal
+                        .admits(position, *entity, Some(self.modal.key(camera.0, index.0)))
                     && self.block.admits(*entity, **index)
             })
-            .max_by_key(|(entity, area, index, _)| z_order_key(*entity, **index, area.0))
+            .max_by_key(|(entity, area, index, ..)| z_order_key(*entity, **index, area.0))
             .map(|(entity, ..)| entity)
     }
 }

@@ -41,7 +41,7 @@ use crate::ui::interaction::{
     ComputedDisabled, ComputedWidgetArea, Hovered, PressFocusDisabled, Pressed, z_order_key,
 };
 use crate::ui::modal::{DismissCause, ModalGuard, ModalOpen, ModalityToggle};
-use crate::ui::pointer::hits::stack_depth;
+use crate::ui::pointer::hits::{ModalReach, stack_depth};
 
 /// Where `bevy_ui` reports a camera's nodes, above `camera.order`, and so
 /// where its widgets are reported too.
@@ -188,21 +188,25 @@ pub(crate) struct Picking<'w, 's> {
     toggles: Query<'w, 's, Target, LiveToggle>,
     modal: ModalGuard<'w, 's>,
     barrier: Query<'w, 's, Entity, With<ModalBarrier>>,
+    reach: Res<'w, ModalReach>,
 }
 
 impl Picking<'_, '_> {
     // A disabled opener cannot activate, so exempting it would leave the
     // overlay open with the press dead. An opener is picked on the barrier's
     // own layer, over every node on every camera.
-    fn outside(&self, at: Position) -> Option<PointerHits> {
+    // The barrier is picked on the topmost open modal's camera, so it is
+    // there wherever that modal draws, a terminal or not.
+    fn barrier_hit(&self, at: Position) -> Option<PointerHits> {
         let toggle = self
             .toggles
             .iter()
             .filter(|(_, area, ..)| area.0.contains(at))
             .max_by_key(|(entity, area, _, index)| z_order_key(*entity, **index, area.0));
+        let fallback = || self.modal.top_camera().or(self.default_camera.0);
         let (entity, camera) = match toggle {
-            Some((entity, _, camera, _)) => (entity, camera.0?),
-            None => (self.barrier.single().ok()?, self.default_camera.0?),
+            Some((entity, _, camera, _)) => (entity, camera.0.or_else(fallback)?),
+            None => (self.barrier.single().ok()?, fallback()?),
         };
         Some(PointerHits::new(
             PointerId::Mouse,
@@ -215,8 +219,12 @@ impl Picking<'_, '_> {
         let mut picks: Vec<_> = self
             .targets
             .iter()
-            .filter(|(entity, area, target, _)| {
-                target.0 == Some(camera) && area.0.contains(at) && self.modal.admits(at, *entity)
+            .filter(|(entity, area, target, index)| {
+                target.0 == Some(camera)
+                    && area.0.contains(at)
+                    && self
+                        .modal
+                        .admits(at, *entity, Some(self.modal.key(Some(camera), index.0)))
             })
             .map(|(entity, area, _, index)| (z_order_key(entity, *index, area.0), entity))
             .collect();
@@ -231,30 +239,31 @@ impl Picking<'_, '_> {
 }
 
 /// The picking backend: the widgets under the pointer, per camera, and the
-/// barrier alone outside every open overlay.
+/// barrier alone outside every open overlay where nothing above the
+/// overlays takes the pointer.
 pub(crate) fn pick_widgets(picking: Picking, mut hits: MessageWriter<PointerHits>) {
     let Some(at) = mouse_cell(&picking.pointers, *picking.cell) else {
         return;
     };
-    if picking.modal.dismisses(at) {
-        if let Some(outside) = picking.outside(at) {
-            hits.write(outside);
-        }
-        return;
-    }
+    let mut layers = Vec::new();
     for (camera, settings, viewport) in &picking.cameras {
         if !viewport.0.contains(at) {
             continue;
         }
         let picks = picking.on_camera(camera, at);
         if !picks.is_empty() {
-            hits.write(PointerHits::new(
+            layers.push(PointerHits::new(
                 PointerId::Mouse,
                 picks,
                 layer(settings.order),
             ));
         }
     }
+    if picking.modal.outside(at) && layers.is_empty() && !picking.reach.0 {
+        hits.write_batch(picking.barrier_hit(at));
+        return;
+    }
+    hits.write_batch(layers);
 }
 
 pub(crate) fn mouse_cell(
@@ -440,7 +449,7 @@ pub(crate) fn toggle_dismiss(
     if press.entity != press.original_event_target() || !toggles.contains(press.entity) {
         return;
     }
-    if modal.dismisses(pointer_cell(&press.pointer, *cell)) {
+    if modal.outside(pointer_cell(&press.pointer, *cell)) {
         modal.dismiss_unowned(press.entity, &mut commands);
     }
 }

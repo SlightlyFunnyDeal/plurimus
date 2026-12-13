@@ -134,6 +134,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<UiTheme>();
         app.init_resource::<pointer::DeferredCancel>();
         app.init_resource::<pointer::hits::NodeBlockers>();
+        app.init_resource::<pointer::hits::ModalReach>();
         add_schedule(app);
         app.add_observer(pointer::capture_press);
         app.add_observer(pointer::release_press);

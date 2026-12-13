@@ -19,11 +19,15 @@ use core::iter;
 use crate::ratatui_core::layout::{Position, Rect};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Or, Query, With};
+use bevy_ecs::query::QueryItem;
 use bevy_ecs::system::SystemParam;
 
 use crate::bevy_picking::Pickable;
 use crate::ui::interaction::ComputedWidgetArea;
 use crate::ui::node::ComputedNodeRect;
+use crate::widget::{ComputedUiCamera, UiStackIndex};
+use bevy_camera::Camera;
+use bevy_ui::ComputedUiTargetCamera;
 
 /// Present on a modal overlay root while it is showing. The root's
 /// [`ComputedWidgetArea`] is the geometry that confines input, or, on a
@@ -86,19 +90,25 @@ type OpenRoot = (
     Entity,
     Option<&'static ComputedWidgetArea>,
     Option<&'static ComputedNodeRect>,
+    &'static UiStackIndex,
+    Option<&'static ComputedUiCamera>,
+    Option<&'static ComputedUiTargetCamera>,
 );
+
+/// A place in the one order the compositor draws in and picking ranks by:
+/// a camera's order, then a position in the stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct StackKey(isize, u32);
+
+// A modal not stacked yet holds no place, so it shields everything until
+// it is placed.
+const UNPLACED: StackKey = StackKey(isize::MAX, u32::MAX);
 
 type Geometry = Or<(With<ComputedWidgetArea>, With<ComputedNodeRect>)>;
 
 /// An open root's geometry: its widget area, or the visible rect of a node
 /// that is not a widget.
-fn area(
-    (_, widget, node): (
-        Entity,
-        Option<&ComputedWidgetArea>,
-        Option<&ComputedNodeRect>,
-    ),
-) -> Rect {
+fn area((_, widget, node, ..): QueryItem<'_, '_, OpenRoot>) -> Rect {
     widget.map_or_else(
         || node.map_or(Rect::ZERO, |node| node.visible),
         |area| area.0,
@@ -117,25 +127,45 @@ fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable
 #[derive(SystemParam)]
 pub(crate) struct ModalGuard<'w, 's> {
     open: Query<'w, 's, OpenRoot, (With<ModalOpen>, Geometry)>,
+    cameras: Query<'w, 's, &'static Camera>,
     exempt: Query<'w, 's, Exempt, With<ModalExempt>>,
     parents: Query<'w, 's, &'static ChildOf>,
 }
 
 impl ModalGuard<'_, '_> {
-    /// Whether a pointer at `position` may reach `entity`: everything,
-    /// where no overlay covers the position, else the subtrees of the
-    /// overlays that do. Taking their union is what admits a submenu
-    /// inside its parent, and needs no ordering among open modals.
-    pub(crate) fn admits(&self, position: Position, entity: Entity) -> bool {
-        if self.is_open() && self.exempts(position) {
-            return self
-                .lineage(entity)
-                .any(|ancestor| self.exempt.get(ancestor).is_ok_and(exempt_at(position)));
-        }
-        !self.confines(position)
+    /// Whether a pointer at `position` may reach `entity`, stacked at
+    /// `key`: everything while no modal is open, else the subtrees of the
+    /// modals containing the position, and whatever is stacked above the
+    /// topmost open modal. Taking the union of the containing modals is
+    /// what admits a submenu inside its parent. Something with no place in
+    /// the stack, such as the window, is reached only through a modal.
+    pub(crate) fn admits(&self, position: Position, entity: Entity, key: Option<StackKey>) -> bool {
+        let Some((ceiling, _)) = self.top() else {
+            return true;
+        };
+        key.is_some_and(|key| key > ceiling)
             || self
                 .lineage(entity)
                 .any(|ancestor| self.contains(position, ancestor))
+    }
+
+    /// Where `position` in the stack on `camera` sits in the one order.
+    pub(crate) fn key(&self, camera: Option<Entity>, position: u32) -> StackKey {
+        let order = camera
+            .and_then(|camera| self.cameras.get(camera).ok())
+            .map_or(0, |camera| camera.order);
+        StackKey(order, position)
+    }
+
+    /// The camera of the topmost open modal, which the barrier is picked
+    /// on.
+    pub(crate) fn top_camera(&self) -> Option<Entity> {
+        self.top().and_then(|(_, camera)| camera)
+    }
+
+    /// Whether `position` lies outside every open modal.
+    pub(crate) fn outside(&self, position: Position) -> bool {
+        self.is_open() && !self.confines(position)
     }
 
     /// Whether a pointer at `position` closes what is open: there is an
@@ -173,6 +203,26 @@ impl ModalGuard<'_, '_> {
 
     fn exempts(&self, position: Position) -> bool {
         self.exempt.iter().any(exempt_at(position))
+    }
+
+    // The topmost open modal's place and camera.
+    fn top(&self) -> Option<(StackKey, Option<Entity>)> {
+        self.open
+            .iter()
+            .map(|(_, widget, _, index, widget_camera, node_camera)| {
+                let camera = if widget.is_some() {
+                    widget_camera.and_then(|camera| camera.0)
+                } else {
+                    node_camera.and_then(ComputedUiTargetCamera::get)
+                };
+                let key = if index.0 == 0 {
+                    UNPLACED
+                } else {
+                    self.key(camera, index.0)
+                };
+                (key, camera)
+            })
+            .max_by_key(|&(key, _)| key)
     }
 
     fn lineage(&self, entity: Entity) -> impl Iterator<Item = Entity> {

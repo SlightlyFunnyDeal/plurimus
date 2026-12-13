@@ -2,13 +2,14 @@
 
 use bevy_app::App;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::prelude::{ChildOf, On, ResMut, Resource};
+use bevy_ecs::prelude::{ChildOf, On, ResMut, Resource, With};
 use bevy_input::keyboard::Key;
 use bevy_input_focus::InputFocus;
 use bevy_input_focus::tab_navigation::TabIndex;
 use bevy_math::Vec3;
 use bevy_ui::widget::Text;
-use bevy_ui::{FlexDirection, Node, PositionType, UiRect, Val};
+use bevy_ui::{FlexDirection, GlobalZIndex, Node, PositionType, UiRect, Val};
+use plurimus::bevy_camera::Camera;
 use plurimus::bevy_picking::Pickable;
 use plurimus::bevy_picking::events::{PointerCancel, PointerClick, PointerPress};
 use plurimus::bevy_ui_widgets::Button;
@@ -22,7 +23,7 @@ use plurimus::testing::{
 use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
 use plurimus::ui::node::NodePlugin;
 use plurimus::ui::{Activate, Hovered, InteractionDisabled, Pressed};
-use plurimus::widget::{UiArea, UiWidget};
+use plurimus::widget::{UiArea, UiCamera, UiWidget};
 use plurimus::widgets::WidgetsPlugin;
 
 #[derive(Resource, Default)]
@@ -141,6 +142,7 @@ fn a_plurimus_widget_over_a_node_takes_the_click() {
 #[test]
 fn an_open_plurimus_overlay_blocks_node_hits() {
     let mut app = app();
+    log_dismissals(&mut app);
     let root = app.world_mut().spawn(full_screen()).id();
     button(&mut app, root);
     app.world_mut().spawn((
@@ -153,6 +155,7 @@ fn an_open_plurimus_overlay_blocks_node_hits() {
     click(&mut app, 2, 0);
 
     assert_eq!(activations(&app), &[] as &[Entity]);
+    assert_eq!(dismissals(&app), &[DismissCause::Press], "it lies beneath");
 }
 
 /// An overlay built of nodes, as a form is, over a page of nodes: a press
@@ -198,10 +201,7 @@ fn a_press_inside_an_open_overlay_reaches_only_its_own_nodes() {
 #[test]
 fn a_node_carrying_modal_open_confines_and_dismisses_by_its_laid_out_rect() {
     let mut app = app();
-    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
-        log.0.push(dismiss.cause);
-    });
-    app.init_resource::<Dismissals>();
+    log_dismissals(&mut app);
     let page = app
         .world_mut()
         .spawn(Node {
@@ -240,11 +240,149 @@ fn a_node_carrying_modal_open_confines_and_dismisses_by_its_laid_out_rect() {
 #[derive(Resource, Default)]
 struct Dismissals(Vec<DismissCause>);
 
-/// A root spawned after an open overlay stacks above it on `bevy_ui`'s own
-/// order, as a toast or a status bar would; inside the overlay's rect it is
-/// still covered.
+fn log_dismissals(app: &mut App) {
+    app.init_resource::<Dismissals>();
+    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
+        log.0.push(dismiss.cause);
+    });
+}
+
+fn dismissals(app: &App) -> &[DismissCause] {
+    &app.world().resource::<Dismissals>().0
+}
+
+/// A root stacked above an open overlay and outside it, as an app's own
+/// toast or status bar is, takes a press, and the overlay stays open.
 #[test]
-fn a_node_stacked_above_an_open_overlay_is_covered_inside_it() {
+fn a_node_above_an_open_overlay_takes_a_press_outside_it() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    app.world_mut().spawn((
+        ModalOpen,
+        UiWidget::default(),
+        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
+    ));
+    let bar = app
+        .world_mut()
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(12.0),
+            width: Val::Px(8.0),
+            height: Val::Px(6.0),
+            ..Node::default()
+        })
+        .id();
+    let above = button(&mut app, bar);
+    settle(&mut app);
+
+    click(&mut app, 13, 0);
+
+    assert_eq!(activations(&app), &[above]);
+    assert_eq!(dismissals(&app), &[] as &[DismissCause]);
+}
+
+/// With no camera active there is no default camera, and the barrier is
+/// picked on the topmost modal's own camera: a press outside still
+/// dismisses it.
+#[test]
+fn a_press_outside_a_modal_dismisses_it_with_no_default_camera() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let camera = app
+        .world_mut()
+        .query_filtered::<Entity, With<TerminalCamera>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut().get_mut::<Camera>(camera).unwrap().is_active = false;
+    app.world_mut().spawn((
+        ModalOpen,
+        UiWidget::default(),
+        UiCamera(camera),
+        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
+    ));
+    settle(&mut app);
+
+    click(&mut app, 14, 1);
+
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+}
+
+/// A popover lifted inside a dialog stacks above it, so a press where it
+/// overhangs the dialog reaches it and leaves the dialog open.
+#[test]
+fn a_popover_overhanging_an_open_dialog_takes_a_press_there() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let dialog = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Px(10.0),
+                height: Val::Px(3.0),
+                ..Node::default()
+            },
+            ModalOpen,
+        ))
+        .id();
+    let popover = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(3.0),
+                width: Val::Px(8.0),
+                height: Val::Px(2.0),
+                ..Node::default()
+            },
+            GlobalZIndex(1),
+            ChildOf(dialog),
+        ))
+        .id();
+    let item = button(&mut app, popover);
+    settle(&mut app);
+
+    click(&mut app, 2, 3);
+
+    assert_eq!(activations(&app), &[item]);
+    assert_eq!(dismissals(&app), &[] as &[DismissCause]);
+}
+
+/// A widget spawned over an open overlay has no place in the stack for its
+/// first frame, so it is shielded until it is placed, and then reached.
+#[test]
+fn a_widget_spawned_over_an_open_overlay_is_shielded_until_it_is_placed() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    app.world_mut().spawn((
+        ModalOpen,
+        UiWidget::default(),
+        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
+    ));
+    settle(&mut app);
+    let late = app
+        .world_mut()
+        .spawn((
+            plurimus::widgets::button("late"),
+            UiArea::Fixed(Rect::new(12, 0, 8, 3)),
+        ))
+        .id();
+    count_activations(&mut app, late);
+
+    send_press_at(&mut app, 14, 1);
+    release_at(&mut app, 14, 1);
+    assert_eq!(activations(&app), &[] as &[Entity], "not placed yet");
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+
+    click(&mut app, 14, 1);
+    assert_eq!(activations(&app), &[late], "placed above the overlay");
+}
+
+/// A root spawned after an open overlay stacks above it on `bevy_ui`'s own
+/// order, as a toast or a status bar would, and takes a press inside the
+/// overlay's rect as it would in a window.
+#[test]
+fn a_node_stacked_above_an_open_overlay_is_reached_inside_it() {
     let mut app = app();
     app.world_mut().spawn((
         full_screen(),
@@ -264,7 +402,7 @@ fn a_node_stacked_above_an_open_overlay_is_covered_inside_it() {
 
     click(&mut app, 2, 0);
 
-    assert_eq!(activations(&app), &[] as &[Entity], "{above:?} is outside");
+    assert_eq!(activations(&app), &[above]);
 }
 
 /// A press on nothing inside a dialog reaches nothing, the window included,

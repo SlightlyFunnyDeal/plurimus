@@ -286,12 +286,12 @@ fn a_tick_behind_an_opening_click_lands_on_the_open_menu() {
     assert_eq!(offset_of(&app, beneath), Position::new(0, 0));
 }
 
-// Admission is the union of the modals containing the pointer, not of
-// every open modal: an entity belonging to the menu next door is as
-// unreachable as one belonging to no modal at all. Clicking the second
-// button would close the first, so the second is opened by hand.
+// The menu opened later stacks above the first, so its child is reached
+// where it lies over the first menu, as it would be in a window, and
+// neither menu closes. Clicking the second button would close the first,
+// so the second is opened by hand.
 #[test]
-fn a_modal_the_pointer_is_outside_admits_nothing() {
+fn a_later_modal_s_child_is_reached_over_an_earlier_modal() {
     let mut app = app();
     let near = spawn_menu(&mut app);
     let far = spawn_menu_at(&mut app, Rect::new(11, 0, 8, 1));
@@ -307,10 +307,7 @@ fn a_modal_the_pointer_is_outside_admits_nothing() {
 
     click(&mut app, frame.x, footer_of(frame).y);
 
-    assert!(
-        !was_pressed(&app, stray),
-        "the far menu's child is not here"
-    );
+    assert!(was_pressed(&app, stray), "the far menu's child is on top");
     assert!(is_open(&app, near) && is_open(&app, far), "and none closed");
 }
 

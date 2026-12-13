@@ -27,6 +27,11 @@ pub(crate) fn stack_depth(position: u32) -> f32 {
     -(position as f32)
 }
 
+/// Whether a pick another backend reported survived an open modal this
+/// frame and takes the pointer, so the barrier is not picked in its place.
+#[derive(Resource, Default)]
+pub(crate) struct ModalReach(pub(crate) bool);
+
 /// The nodes that block what is beneath them under the pointer this frame,
 /// each with its stack position.
 #[derive(Resource, Default)]
@@ -43,7 +48,9 @@ pub(crate) struct NodeHits<'w, 's> {
     nodes: Query<'w, 's, StackedNode, With<ComputedNode>>,
     parents: Query<'w, 's, &'static ChildOf>,
     cameras: Query<'w, 's, (), With<TerminalCamera>>,
+    pickables: Query<'w, 's, &'static Pickable>,
     blockers: ResMut<'w, NodeBlockers>,
+    reach: ResMut<'w, ModalReach>,
 }
 
 impl NodeHits<'_, '_> {
@@ -59,12 +66,19 @@ impl NodeHits<'_, '_> {
                 Some((entity, position, blocks))
             })
     }
+
+    fn hoverable(&self, picked: Entity) -> bool {
+        self.pickables
+            .get(picked)
+            .is_ok_and(|pickable| pickable.is_hoverable)
+            || !self.pickables.contains(picked)
+    }
 }
 
-/// Inside an open overlay, drops every other backend's picks outside its
-/// subtree - `bevy_ui`'s nodes and the window alike - and ranks each node
-/// pick by its place in the stack. Runs ahead of the widget backend, so
-/// every hit it reads is another backend's.
+/// While an overlay is open, drops every other backend's picks it shields,
+/// `bevy_ui`'s nodes and the window alike, and ranks each node pick by its
+/// place in the stack. Runs ahead of the widget backend, so every hit it
+/// reads is another backend's.
 pub(crate) fn confine_hits(
     pointers: Query<&PointerLocation, With<PointerId>>,
     cell: Res<CellSize>,
@@ -73,12 +87,21 @@ pub(crate) fn confine_hits(
     mut hits: MessageMutator<PointerHits>,
 ) {
     nodes.blockers.0.clear();
+    nodes.reach.0 = false;
     let at = mouse_cell(&pointers, *cell);
     for pointer_hits in hits.read() {
-        if let Some(at) = at {
-            pointer_hits
+        if let Some(at) = at.filter(|_| modal.is_open()) {
+            pointer_hits.picks.retain(|(entity, hit)| {
+                let key = nodes
+                    .stacked(*entity)
+                    .map(|(_, position, _)| modal.key(Some(hit.camera), position));
+                modal.admits(at, *entity, key)
+            });
+            let reached = pointer_hits
                 .picks
-                .retain(|(entity, _)| modal.admits(at, *entity));
+                .iter()
+                .any(|(entity, _)| nodes.hoverable(*entity));
+            nodes.reach.0 |= reached;
         }
         // `bevy_ui` reports down to the first node that blocks, so only the
         // last pick can be one.
