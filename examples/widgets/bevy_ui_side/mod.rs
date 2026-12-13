@@ -7,7 +7,9 @@ mod style;
 
 use bevy_app::{App, Startup, Update};
 use bevy_color::Color;
-use bevy_ecs::prelude::{ChildOf, Commands, Entity, IntoScheduleConfigs, On, Query, ResMut, With};
+use bevy_ecs::prelude::{
+    Bundle, ChildOf, Commands, Entity, IntoScheduleConfigs, On, Query, ResMut, With,
+};
 use bevy_ui::widget::Text;
 use bevy_ui::{
     AngularColorStop, BackgroundColor, BackgroundGradient, BorderColor, BorderRadius, ColorStop,
@@ -27,7 +29,7 @@ use crate::{
     BevyUiCamera, CHECKBOX_LABEL, DemoState, FIELD_TEXT, RADIO_LABELS, SLIDER_KEY_STEP,
     SLIDER_START, spawn_cameras,
 };
-use style::{IDLE_BORDER, NORMAL};
+pub(crate) use style::{IDLE_BORDER, NORMAL};
 
 const BUTTON_TAB_INDEX: i32 = 10;
 const SLIDER_TAB_INDEX: i32 = 11;
@@ -75,22 +77,30 @@ fn spawn_bevy_ui_side(mut commands: Commands, cameras: Query<Entity, With<BevyUi
     spawn_decor_strip(&mut commands, root);
 }
 
+/// A bordered `bevy_ui` button `width` cells wide, the look this side's
+/// styling systems keep.
+pub(crate) fn node_button(label: &'static str, width: f32, tab: i32) -> impl Bundle {
+    (
+        Node {
+            width: Val::Px(width),
+            height: Val::Px(3.0),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(1.0)),
+            ..Node::default()
+        },
+        Button,
+        Hovered::default(),
+        TabIndex(tab),
+        Text::from(label),
+        BackgroundColor(NORMAL),
+        BorderColor::from(IDLE_BORDER),
+    )
+}
+
 fn spawn_button(commands: &mut Commands, root: Entity) {
     commands
         .spawn((
-            Node {
-                width: Val::Px(14.0),
-                height: Val::Px(3.0),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(1.0)),
-                ..Node::default()
-            },
-            Button,
-            Hovered::default(),
-            TabIndex(BUTTON_TAB_INDEX),
-            Text::from("press me"),
-            BackgroundColor(NORMAL),
-            BorderColor::from(IDLE_BORDER),
+            node_button("press me", 14.0, BUTTON_TAB_INDEX),
             ChildOf(root),
         ))
         .observe(|_on: On<Activate>, mut state: ResMut<DemoState>| {

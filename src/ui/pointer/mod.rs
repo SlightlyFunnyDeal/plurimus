@@ -6,8 +6,9 @@
 //! Widgets are hit by screen rect, one `PointerHits` per terminal camera on
 //! the layer `bevy_ui` reports that camera's nodes at, each hit as deep as
 //! its place in the stack, so bevy ranks widgets and nodes as one order and
-//! `Pickable::should_block_lower` hides what is beneath either. Outside
-//! every open overlay the one hit is the `ModalBarrier`, above everything,
+//! `Pickable::should_block_lower` hides what is beneath either. While an
+//! overlay is open, only what is stacked above it is picked outside it, and
+//! where nothing is, the one hit is the `ModalBarrier`, above everything,
 //! so a press or a tick there dismisses and reaches nothing.
 
 pub(crate) mod cancel;
@@ -28,6 +29,7 @@ use bevy_ecs::system::SystemParam;
 use bevy_input_focus::tab_navigation::TabIndex;
 use bevy_input_focus::{FocusCause, InputFocus, InputFocusVisible};
 use bevy_math::{Vec2, Vec3};
+use bevy_picking::Pickable;
 use bevy_picking::backend::{HitData, PointerHits};
 use bevy_picking::events::{Pointer, PointerClick, PointerPress, PointerRelease};
 use bevy_picking::hover::PointerCaptureMap;
@@ -41,14 +43,15 @@ use crate::ui::interaction::{
     ComputedDisabled, ComputedWidgetArea, Hovered, PressFocusDisabled, Pressed, z_order_key,
 };
 use crate::ui::modal::{DismissCause, ModalGuard, ModalOpen, ModalityToggle};
-use crate::ui::pointer::hits::stack_depth;
+use crate::ui::pointer::hits::{ModalReach, hoverable, stack_depth};
 
 /// Where `bevy_ui` reports a camera's nodes, above `camera.order`, and so
 /// where its widgets are reported too.
 const STACK_LAYER: f32 = 0.5;
 
-/// The one entity picked outside every open overlay: a press on it
-/// dismisses them, and nothing beneath it is reached. It refuses focus as
+/// The one entity picked outside every open overlay where nothing stacked
+/// above them is: a press on it dismisses them, and nothing beneath it is
+/// reached. It refuses focus as
 /// any `PressFocusDisabled` entity does.
 #[derive(Component, Debug, Clone, Copy)]
 #[require(PressFocusDisabled)]
@@ -188,13 +191,17 @@ pub(crate) struct Picking<'w, 's> {
     toggles: Query<'w, 's, Target, LiveToggle>,
     modal: ModalGuard<'w, 's>,
     barrier: Query<'w, 's, Entity, With<ModalBarrier>>,
+    pickables: Query<'w, 's, &'static Pickable>,
+    reach: ResMut<'w, ModalReach>,
 }
 
 impl Picking<'_, '_> {
-    // A disabled opener cannot activate, so exempting it would leave the
+    // A disabled opener cannot activate, so picking it would leave the
     // overlay open with the press dead. An opener is picked on the barrier's
-    // own layer, over every node on every camera.
-    fn outside(&self, at: Position) -> Option<PointerHits> {
+    // own layer, over every node on every camera. The barrier is picked on
+    // the topmost open modal's camera, so it is there wherever that modal
+    // draws, a terminal or not.
+    fn barrier_hit(&self, at: Position) -> Option<PointerHits> {
         let toggle = self
             .toggles
             .iter()
@@ -202,7 +209,10 @@ impl Picking<'_, '_> {
             .max_by_key(|(entity, area, _, index)| z_order_key(*entity, **index, area.0));
         let (entity, camera) = match toggle {
             Some((entity, _, camera, _)) => (entity, camera.0?),
-            None => (self.barrier.single().ok()?, self.default_camera.0?),
+            None => (
+                self.barrier.single().ok()?,
+                self.modal.top_camera().or(self.default_camera.0)?,
+            ),
         };
         Some(PointerHits::new(
             PointerId::Mouse,
@@ -215,8 +225,12 @@ impl Picking<'_, '_> {
         let mut picks: Vec<_> = self
             .targets
             .iter()
-            .filter(|(entity, area, target, _)| {
-                target.0 == Some(camera) && area.0.contains(at) && self.modal.admits(at, *entity)
+            .filter(|(entity, area, target, index)| {
+                target.0 == Some(camera)
+                    && area.0.contains(at)
+                    && self
+                        .modal
+                        .admits(at, *entity, Some(self.modal.key(Some(camera), index.0)))
             })
             .map(|(entity, area, _, index)| (z_order_key(entity, *index, area.0), entity))
             .collect();
@@ -231,29 +245,32 @@ impl Picking<'_, '_> {
 }
 
 /// The picking backend: the widgets under the pointer, per camera, and the
-/// barrier alone outside every open overlay.
-pub(crate) fn pick_widgets(picking: Picking, mut hits: MessageWriter<PointerHits>) {
+/// barrier alone outside every open overlay where nothing above the
+/// overlays takes the pointer.
+pub(crate) fn pick_widgets(mut picking: Picking, mut hits: MessageWriter<PointerHits>) {
     let Some(at) = mouse_cell(&picking.pointers, *picking.cell) else {
         return;
     };
-    if picking.modal.dismisses(at) {
-        if let Some(outside) = picking.outside(at) {
-            hits.write(outside);
-        }
-        return;
-    }
+    let mut picked = false;
     for (camera, settings, viewport) in &picking.cameras {
         if !viewport.0.contains(at) {
             continue;
         }
         let picks = picking.on_camera(camera, at);
         if !picks.is_empty() {
+            picked |= picks
+                .iter()
+                .any(|(entity, _)| hoverable(&picking.pickables, *entity));
             hits.write(PointerHits::new(
                 PointerId::Mouse,
                 picks,
                 layer(settings.order),
             ));
         }
+    }
+    picking.reach.0 |= picked;
+    if picking.modal.outside(at) && !picking.reach.0 {
+        hits.write_batch(picking.barrier_hit(at));
     }
 }
 
@@ -440,7 +457,7 @@ pub(crate) fn toggle_dismiss(
     if press.entity != press.original_event_target() || !toggles.contains(press.entity) {
         return;
     }
-    if modal.dismisses(pointer_cell(&press.pointer, *cell)) {
+    if modal.outside(pointer_cell(&press.pointer, *cell)) {
         modal.dismiss_unowned(press.entity, &mut commands);
     }
 }

@@ -12,11 +12,11 @@ use plurimus::ui::node::ComputedNodeRect;
 use plurimus::ui::style::UiLabel;
 use plurimus::ui::{Checked, Hovered, InteractionDisabled, Pressed};
 
-pub(super) const NORMAL: Color = Color::srgb(0.15, 0.15, 0.15);
+pub(crate) const NORMAL: Color = Color::srgb(0.15, 0.15, 0.15);
 const HOVERED: Color = Color::srgb(0.25, 0.25, 0.25);
 const PRESSED: Color = Color::srgb(0.35, 0.75, 0.35);
 const DISABLED: Color = Color::srgb(0.1, 0.1, 0.1);
-pub(super) const IDLE_BORDER: Color = Color::srgb(0.6, 0.6, 0.6);
+pub(crate) const IDLE_BORDER: Color = Color::srgb(0.6, 0.6, 0.6);
 const FOCUS_BORDER: Color = Color::srgb(1.0, 0.8, 0.0);
 /// The themed side's focus lift, in `bevy_color` terms.
 const FOCUS_FILL: Color = Color::srgb(0.19, 0.19, 0.25);

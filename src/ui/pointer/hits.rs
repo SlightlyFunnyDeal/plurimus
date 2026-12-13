@@ -1,6 +1,6 @@
 //! What this module does to the hits other backends report, between the
-//! backends and bevy's hover map: confine them to an open overlay, and rank
-//! `bevy_ui`'s node hits by the stack they share with widgets.
+//! backends and bevy's hover map: drop those an open overlay shields, and
+//! rank `bevy_ui`'s node hits by the stack they share with widgets.
 //!
 //! bevy's hover map merges every hit on one layer and sorts by depth, so a
 //! node hit ranked by its stack position, on the layer the widget backend
@@ -27,6 +27,13 @@ pub(crate) fn stack_depth(position: u32) -> f32 {
     -(position as f32)
 }
 
+/// Whether a pick survived an open modal under the pointer this frame and
+/// takes the pointer, so neither the barrier nor a wheel tick dismisses
+/// the modal there. The node pass sets it afresh each frame, and the
+/// widget backend, chained after it, adds its own picks.
+#[derive(Resource, Default)]
+pub(crate) struct ModalReach(pub(crate) bool);
+
 /// The nodes that block what is beneath them under the pointer this frame,
 /// each with its stack position.
 #[derive(Resource, Default)]
@@ -43,7 +50,9 @@ pub(crate) struct NodeHits<'w, 's> {
     nodes: Query<'w, 's, StackedNode, With<ComputedNode>>,
     parents: Query<'w, 's, &'static ChildOf>,
     cameras: Query<'w, 's, (), With<TerminalCamera>>,
+    pickables: Query<'w, 's, &'static Pickable>,
     blockers: ResMut<'w, NodeBlockers>,
+    reach: ResMut<'w, ModalReach>,
 }
 
 impl NodeHits<'_, '_> {
@@ -61,10 +70,19 @@ impl NodeHits<'_, '_> {
     }
 }
 
-/// Inside an open overlay, drops every other backend's picks outside its
-/// subtree - `bevy_ui`'s nodes and the window alike - and ranks each node
-/// pick by its place in the stack. Runs ahead of the widget backend, so
-/// every hit it reads is another backend's.
+/// Whether bevy's hover map keeps `picked`: one with no [`Pickable`] is
+/// hoverable.
+pub(crate) fn hoverable(pickables: &Query<&Pickable>, picked: Entity) -> bool {
+    pickables
+        .get(picked)
+        .ok()
+        .is_none_or(|pickable| pickable.is_hoverable)
+}
+
+/// While an overlay is open, drops every other backend's picks it shields,
+/// `bevy_ui`'s nodes and the window alike, and ranks each node pick by its
+/// place in the stack. Runs ahead of the widget backend, so every hit it
+/// reads is another backend's.
 pub(crate) fn confine_hits(
     pointers: Query<&PointerLocation, With<PointerId>>,
     cell: Res<CellSize>,
@@ -73,12 +91,21 @@ pub(crate) fn confine_hits(
     mut hits: MessageMutator<PointerHits>,
 ) {
     nodes.blockers.0.clear();
-    let at = mouse_cell(&pointers, *cell);
+    nodes.reach.0 = false;
+    let shielded_at = mouse_cell(&pointers, *cell).filter(|_| modal.is_open());
     for pointer_hits in hits.read() {
-        if let Some(at) = at {
-            pointer_hits
+        if let Some(at) = shielded_at {
+            pointer_hits.picks.retain(|(entity, hit)| {
+                let key = nodes
+                    .stacked(*entity)
+                    .map(|(_, position, _)| modal.key(Some(hit.camera), position));
+                modal.admits(at, *entity, key)
+            });
+            let reached = pointer_hits
                 .picks
-                .retain(|(entity, _)| modal.admits(at, *entity));
+                .iter()
+                .any(|(entity, _)| hoverable(&nodes.pickables, *entity));
+            nodes.reach.0 |= reached;
         }
         // `bevy_ui` reports down to the first node that blocks, so only the
         // last pick can be one.

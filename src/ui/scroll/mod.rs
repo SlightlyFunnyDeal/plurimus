@@ -32,8 +32,9 @@ use crate::ui::interaction::{
     ComputedDisabled, ComputedWidgetArea, Hovered, ValueChange, z_order_key,
 };
 use crate::ui::modal::{DismissCause, ModalGuard};
-use crate::ui::pointer::hits::WheelBlock;
+use crate::ui::pointer::hits::{ModalReach, WheelBlock};
 use crate::ui::pointer::{cell_of, scroll_step};
+use crate::widget::ComputedUiCamera;
 
 /// Declares a widget entity's content to be `content_size` cells,
 /// windowed into the resolved area at render time by its
@@ -229,6 +230,7 @@ type WheelTargetQuery<'w, 's> = Query<
         &'static ComputedWidgetArea,
         &'static UiStackIndex,
         Option<&'static ScrollArea>,
+        &'static ComputedUiCamera,
     ),
     (With<WheelReceptive>, Without<ComputedDisabled>),
 >;
@@ -240,22 +242,27 @@ pub(crate) struct WheelRoute<'w, 's> {
     targets: WheelTargetQuery<'w, 's>,
     modal: ModalGuard<'w, 's>,
     block: WheelBlock<'w, 's>,
+    reach: Res<'w, ModalReach>,
 }
 
 impl WheelRoute<'_, '_> {
     /// The topmost receptive widget at `position` that can move by `step`,
-    /// the open modals admit, and no node blocks.
+    /// the open modals admit, and no node blocks: the one on the camera
+    /// drawn last, then the highest in the stack.
     fn target(&self, position: Position, step: (i32, i32)) -> Option<Entity> {
         self.targets
             .iter()
-            .filter(|(entity, area, index, scroll)| {
-                area.0.contains(position)
-                    && consumes(*scroll, area.0, step)
-                    && self.modal.admits(position, *entity)
-                    && self.block.admits(*entity, **index)
+            .filter(|(_, area, _, scroll, _)| {
+                area.0.contains(position) && consumes(*scroll, area.0, step)
             })
-            .max_by_key(|(entity, area, index, _)| z_order_key(*entity, **index, area.0))
-            .map(|(entity, ..)| entity)
+            .filter_map(|(entity, area, index, _, camera)| {
+                let key = self.modal.key(camera.0, index.0);
+                (self.modal.admits(position, entity, Some(key))
+                    && self.block.admits(entity, *index))
+                .then(|| (key, z_order_key(entity, *index, area.0)))
+            })
+            .max()
+            .map(|(_, (.., entity))| entity)
     }
 }
 
@@ -273,8 +280,9 @@ const fn consumes(scroll: Option<&ScrollArea>, area: Rect, (columns, rows): (i32
 
 /// Every tick of the frame, at its own cell: the topmost receptive widget
 /// that can move by it, the open overlays admit and no node stands over is
-/// sent a [`ScrollBy`], and a tick outside every open overlay dismisses
-/// them. A tick moving neither axis is no tick, and does neither.
+/// sent a [`ScrollBy`]. A tick outside every open overlay, over nothing
+/// stacked above them, dismisses them. A tick moving neither axis is no
+/// tick, and does neither.
 pub(crate) fn route_wheel(
     mut inputs: MessageReader<PointerInput>,
     cell: Res<CellSize>,
@@ -286,12 +294,10 @@ pub(crate) fn route_wheel(
             continue;
         };
         let position = cell_of(input.location.position, *cell);
-        if route.modal.dismisses(position) {
-            route.modal.dismiss_all(DismissCause::Wheel, &mut commands);
-            continue;
-        }
         if let Some(entity) = route.target(position, step) {
             commands.trigger(ScrollBy { entity, step });
+        } else if route.modal.outside(position) && !route.reach.0 {
+            route.modal.dismiss_all(DismissCause::Wheel, &mut commands);
         }
     }
 }

@@ -2,10 +2,11 @@
 
 use bevy_app::App;
 use bevy_ecs::entity::Entity;
-use bevy_ecs::prelude::ChildOf;
+use bevy_ecs::prelude::{ChildOf, On, ResMut, Resource};
 use bevy_math::Vec2;
 use bevy_ui::widget::Text;
 use bevy_ui::{FlexDirection, Node, Overflow, ScrollPosition, Val};
+use plurimus::bevy_camera::{Camera, ClearColorConfig};
 use plurimus::bevy_picking::Pickable;
 use plurimus::bevy_ui_widgets::ScrollArea as NodeScrollArea;
 use plurimus::ratatui_core::layout::{Position, Rect, Size};
@@ -13,10 +14,10 @@ use plurimus::ratatui_widgets::paragraph::Paragraph;
 use plurimus::render::{CorePlugin, TerminalCamera};
 use plurimus::terminal::TerminalSize;
 use plurimus::testing::scroll_at;
-use plurimus::ui::modal::ModalOpen;
+use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
 use plurimus::ui::node::NodePlugin;
 use plurimus::ui::scroll::{ScrollArea, ScrollOffset};
-use plurimus::widget::{UiArea, UiWidget};
+use plurimus::widget::{UiArea, UiCamera, UiWidget};
 use plurimus::widgets::WidgetsPlugin;
 
 fn app() -> App {
@@ -216,6 +217,139 @@ fn a_tick_inside_an_open_overlay_moves_nothing_it_is_drawn_over() {
         Position::new(0, 0),
         "and so is the widget"
     );
+}
+
+#[derive(Resource, Default)]
+struct Dismissals(Vec<DismissCause>);
+
+fn log_dismissals(app: &mut App) {
+    app.init_resource::<Dismissals>();
+    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
+        log.0.push(dismiss.cause);
+    });
+}
+
+fn dismissals(app: &App) -> &[DismissCause] {
+    &app.world().resource::<Dismissals>().0
+}
+
+/// A widget over `area` scrolling through `rows` rows.
+fn scroll_widget(app: &mut App, area: Rect, rows: u16) -> Entity {
+    app.world_mut()
+        .spawn((
+            UiWidget::new(Paragraph::new("page")),
+            UiArea::Fixed(area),
+            ScrollArea::new(Size::new(area.width, rows)),
+        ))
+        .id()
+}
+
+fn offset(app: &App, widget: Entity) -> Position {
+    app.world().get::<ScrollOffset>(widget).unwrap().0
+}
+
+/// A node stacked above an open overlay and outside it, a toast or a status
+/// bar, takes a tick without dismissing the overlay; beside it, a tick over
+/// nothing does.
+#[test]
+fn a_tick_over_a_node_above_an_open_overlay_leaves_it_open() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    overlay(&mut app, Rect::new(0, 0, 4, 3));
+    app.world_mut().spawn((
+        Node {
+            position_type: bevy_ui::PositionType::Absolute,
+            left: Val::Px(4.0),
+            width: Val::Px(2.0),
+            height: Val::Px(3.0),
+            ..Node::default()
+        },
+        Text::from("ok"),
+    ));
+    settle(&mut app);
+
+    scroll_at(&mut app, 4, 1, 1);
+    assert_eq!(dismissals(&app), &[] as &[DismissCause]);
+
+    scroll_at(&mut app, 7, 1, 1);
+    assert_eq!(dismissals(&app), &[DismissCause::Wheel], "nothing is there");
+}
+
+#[test]
+fn a_tick_over_a_widget_above_an_open_overlay_scrolls_it() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    overlay(&mut app, Rect::new(0, 0, 4, 3));
+    let above = scroll_widget(&mut app, Rect::new(4, 0, 2, 3), 30);
+    let full = scroll_widget(&mut app, Rect::new(6, 0, 2, 3), 3);
+    settle(&mut app);
+
+    scroll_at(&mut app, 5, 1, 1);
+    assert_eq!(offset(&app, above), Position::new(0, 1));
+
+    scroll_at(&mut app, 7, 1, 1);
+    assert_eq!(offset(&app, full), Position::new(0, 0), "it has no room");
+    assert_eq!(
+        dismissals(&app),
+        &[] as &[DismissCause],
+        "and both are above"
+    );
+}
+
+/// A camera with a higher order draws over a lower one, so its widget takes
+/// the tick even where the lower camera's widget is later in the stack.
+#[test]
+fn a_tick_goes_to_the_widget_on_the_camera_drawn_last() {
+    let mut app = app();
+    let top = app
+        .world_mut()
+        .spawn((
+            TerminalCamera::default(),
+            Camera {
+                order: 1,
+                clear_color: ClearColorConfig::None,
+                ..Camera::default()
+            },
+        ))
+        .id();
+    let over = scroll_widget(&mut app, Rect::new(0, 0, 8, 3), 30);
+    app.world_mut().entity_mut(over).insert(UiCamera(top));
+    let under = scroll_widget(&mut app, Rect::new(0, 0, 8, 3), 30);
+    settle(&mut app);
+
+    scroll_at(&mut app, 2, 1, 1);
+
+    assert_eq!(offset(&app, over), Position::new(0, 1));
+    assert_eq!(offset(&app, under), Position::new(0, 0));
+}
+
+/// A `bevy_ui` node carrying `ModalOpen`, and no widget, confines a tick
+/// by its laid-out rect: the scroll node it holds moves, and the one it is
+/// drawn over does not.
+#[test]
+fn a_tick_inside_a_node_modal_scrolls_its_own_node_only() {
+    let mut app = app();
+    let beneath = spawn_node(&mut app, Overflow::scroll_y(), (8.0, 3.0));
+    let root = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: bevy_ui::PositionType::Absolute,
+                width: Val::Px(8.0),
+                height: Val::Px(3.0),
+                ..Node::default()
+            },
+            ModalOpen,
+        ))
+        .id();
+    let own = spawn_node(&mut app, Overflow::scroll_y(), (8.0, 3.0));
+    app.world_mut().entity_mut(own).insert(ChildOf(root));
+    settle(&mut app);
+
+    scroll_at(&mut app, 2, 1, 1);
+
+    assert_eq!(scrolled(&app, own).y, 1.0, "the modal admits its own");
+    assert_eq!(scrolled(&app, beneath), Vec2::ZERO, "and covers the rest");
 }
 
 #[test]

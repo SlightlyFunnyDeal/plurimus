@@ -1,6 +1,7 @@
 use bevy_app::App;
 use bevy_color::Color;
 use bevy_ecs::prelude::Without;
+use bevy_ui::widget::Text;
 use bevy_ui::{BackgroundColor, Node};
 use plurimus::bevy_input::keyboard::Key;
 use plurimus::bevy_input_focus::{InputFocus, IsFocused};
@@ -11,9 +12,11 @@ use plurimus::testing::{
     character, click, composed_frame, press_key, press_key_with, scroll_at, set_focus,
 };
 use plurimus::ui::ComputedWidgetArea;
+use plurimus::ui::modal::ModalOpen;
 use plurimus::ui::node::ComputedNodeRect;
+use plurimus::ui::scroll::ScrollArea;
 use plurimus::ui::style::UiLabel;
-use plurimus::widgets::{MenuButton, Pane, RadioGroup, SliderValue};
+use plurimus::widgets::{MenuButton, Pane, RadioGroup, SliderValue, Toast};
 
 use super::*;
 
@@ -392,4 +395,74 @@ fn the_error_toast_retries_on_r() {
     let frame = composed_frame(&app);
     assert!(!frame.contains("could not sync"), "{frame}");
     assert!(frame.contains("reconnected"), "{frame}");
+}
+
+fn open_dialog(app: &mut App) -> Entity {
+    click(app, 26, 0);
+    app.update();
+    click(app, 27, 4);
+    app.update();
+    single::<With<dialog::Dialog>>(app)
+}
+
+fn node_button(app: &mut App, label: &str) -> Entity {
+    let world = app.world_mut();
+    let mut buttons = world.query_filtered::<(Entity, &Text), (With<Button>, With<Node>)>();
+    buttons
+        .iter(world)
+        .find(|(_, text)| text.0 == label)
+        .map(|(button, _)| button)
+        .expect("button exists")
+}
+
+#[test]
+fn the_dialog_item_opens_a_modal_dialog_focused_on_close() {
+    let mut app = headless_app();
+    let dialog = open_dialog(&mut app);
+
+    assert!(app.world().get::<ModalOpen>(dialog).is_some());
+    let frame = composed_frame(&app);
+    assert!(frame.contains("a modal dialog"), "{frame}");
+    let close = node_button(&mut app, "close");
+    assert_eq!(app.world().resource::<InputFocus>().get(), Some(close));
+}
+
+#[test]
+fn a_toast_raised_from_the_dialog_is_clickable_and_leaves_it_open() {
+    let mut app = headless_app();
+    let dialog = open_dialog(&mut app);
+    let raise = node_button(&mut app, "toast");
+    click_node_center(&mut app, raise);
+    app.update();
+    let frame = composed_frame(&app);
+    assert!(frame.contains("raised from the dialog"), "{frame}");
+
+    let raised = single::<With<Toast>>(&mut app);
+    click_node_center(&mut app, raised);
+    app.update();
+
+    assert!(app.world().get_entity(raised).is_err(), "the click took it");
+    assert!(
+        app.world().get_entity(dialog).is_ok(),
+        "and the dialog stayed"
+    );
+}
+
+#[test]
+fn a_press_or_a_tick_outside_the_dialog_closes_it() {
+    let mut app = headless_app();
+    let dialog = open_dialog(&mut app);
+    click(&mut app, 2, 10);
+    app.update();
+    assert!(app.world().get_entity(dialog).is_err(), "a press closes it");
+
+    let dialog = open_dialog(&mut app);
+    let log = single::<(With<ScrollArea>, Without<Node>)>(&mut app);
+    let area = app.world().get::<ComputedWidgetArea>(log).unwrap().0;
+    scroll_at(&mut app, area.x + 1, area.y + 1, 1);
+    app.update();
+    assert!(
+        app.world().get_entity(dialog).is_err(),
+        "and so does a tick"
+    );
 }

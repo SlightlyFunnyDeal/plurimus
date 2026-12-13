@@ -30,6 +30,28 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A toast stays clickable while a modal is open, and clicking it leaves the
   modal open.
 
+### Changed
+
+- An open modal shields only what is stacked beneath it. Anything drawn
+  above it, whether by `GlobalZIndex`, as a later root or on a camera with a
+  higher `Camera::order`, can be clicked and scrolled while it is open,
+  inside its rect or out, and doing so leaves it open. A press or a wheel
+  tick dismisses only outside every open modal and over nothing stacked
+  above them. An app's own layer lifted above its modals is now reachable
+  through them; to keep it blocked, stack it beneath them. A modal with no
+  `GlobalZIndex` that later roots are drawn over now picks under them too;
+  lift it, for example to `Popover::Z`.
+- A `bevy_ui` node carrying `ModalOpen` is a modal root, confining input by
+  its laid-out rect. Before, a modal root needed a `UiWidget` with a
+  `UiArea`.
+
+### Fixed
+
+- Where cameras overlap, a wheel tick goes to the widget on the camera drawn
+  last. Before, the stack alone ranked widgets across cameras.
+- A press outside an open modal dismisses it while no terminal camera is
+  active, as long as the modal has a camera of its own.
+
 ## [1.0.0] - 2026-12-07
 
 Initial release.

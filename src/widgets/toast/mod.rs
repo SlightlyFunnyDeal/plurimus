@@ -32,7 +32,6 @@ use bevy_ui::{AlignItems, FlexDirection, Node, PositionType, UiRect, Val};
 
 use crate::bevy_picking::Pickable;
 use crate::bevy_picking::events::PointerClick;
-use crate::ui::modal::ModalExempt;
 use crate::ui::stack::GlobalZIndex;
 
 pub use keys::{ToastKey, ToastKeys, toast_action};
@@ -46,12 +45,13 @@ pub use theme::{ToastKind, ToastLook, ToastTheme};
 /// unless [`Toast::lasting`] or [`Toast::sticky`] says otherwise. Inserting
 /// a `Toast` again restarts it, as the newest.
 ///
-/// A click on it dismisses it, and reaches it over an open modal too
-/// without closing the modal. A toast given [`Pickable::IGNORE`] is passed
-/// through instead: clicks reach what lies beneath, and under an open modal
-/// the barrier, as anywhere outside the modal.
+/// A click on it dismisses it. A [`ToastStack`] is stacked above an open
+/// modal, so a click reaches its toasts without closing the modal. A toast
+/// given [`Pickable::IGNORE`] is passed through instead: clicks reach what
+/// lies beneath, and under an open modal the barrier, as anywhere outside
+/// the modal.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[require(Node = toast_node(), ToastKind = ToastKind::INFO, ModalExempt)]
+#[require(Node = toast_node(), ToastKind = ToastKind::INFO)]
 pub struct Toast {
     life: Life,
     started: Duration,
