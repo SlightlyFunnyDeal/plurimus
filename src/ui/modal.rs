@@ -22,7 +22,6 @@ use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Or, Query, Wi
 use bevy_ecs::query::QueryItem;
 use bevy_ecs::system::SystemParam;
 
-use crate::bevy_picking::Pickable;
 use crate::ui::interaction::ComputedWidgetArea;
 use crate::ui::node::ComputedNodeRect;
 use crate::widget::{ComputedUiCamera, UiStackIndex};
@@ -84,8 +83,6 @@ pub enum DismissCause {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub(crate) struct ModalExempt;
 
-type Exempt = (&'static ComputedNodeRect, Option<&'static Pickable>);
-
 type OpenRoot = (
     Entity,
     Option<&'static ComputedWidgetArea>,
@@ -115,20 +112,11 @@ fn area((_, widget, node, ..): QueryItem<'_, '_, OpenRoot>) -> Rect {
     )
 }
 
-/// Whether an exempt node is under `position` and takes the pointer. One
-/// the pointer passes through stands under the barrier like anything else.
-fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable>)) -> bool {
-    move |(rect, pickable)| {
-        rect.visible.contains(position) && pickable.is_none_or(|pick| pick.is_hoverable)
-    }
-}
-
 /// The open-modal state the picking backend and the wheel router consult.
 #[derive(SystemParam)]
 pub(crate) struct ModalGuard<'w, 's> {
     open: Query<'w, 's, OpenRoot, (With<ModalOpen>, Geometry)>,
     cameras: Query<'w, 's, &'static Camera>,
-    exempt: Query<'w, 's, Exempt, With<ModalExempt>>,
     parents: Query<'w, 's, &'static ChildOf>,
 }
 
@@ -168,12 +156,6 @@ impl ModalGuard<'_, '_> {
         self.is_open() && !self.confines(position)
     }
 
-    /// Whether a pointer at `position` closes what is open: there is an
-    /// open modal, and none of them covers the position.
-    pub(crate) fn dismisses(&self, position: Position) -> bool {
-        self.is_open() && !self.confines(position) && !self.exempts(position)
-    }
-
     pub(crate) fn is_open(&self) -> bool {
         !self.open.is_empty()
     }
@@ -199,10 +181,6 @@ impl ModalGuard<'_, '_> {
             }
         }
         dismissed
-    }
-
-    fn exempts(&self, position: Position) -> bool {
-        self.exempt.iter().any(exempt_at(position))
     }
 
     // The topmost open modal's place and camera.

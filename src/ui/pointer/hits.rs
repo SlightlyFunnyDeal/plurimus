@@ -27,8 +27,10 @@ pub(crate) fn stack_depth(position: u32) -> f32 {
     -(position as f32)
 }
 
-/// Whether a pick another backend reported survived an open modal this
-/// frame and takes the pointer, so the barrier is not picked in its place.
+/// Whether a pick survived an open modal under the pointer this frame and
+/// takes the pointer, so neither the barrier nor a wheel tick dismisses
+/// the modal there. The node pass sets it, and the widget backend adds its
+/// own picks.
 #[derive(Resource, Default)]
 pub(crate) struct ModalReach(pub(crate) bool);
 

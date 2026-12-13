@@ -188,7 +188,7 @@ pub(crate) struct Picking<'w, 's> {
     toggles: Query<'w, 's, Target, LiveToggle>,
     modal: ModalGuard<'w, 's>,
     barrier: Query<'w, 's, Entity, With<ModalBarrier>>,
-    reach: Res<'w, ModalReach>,
+    reach: ResMut<'w, ModalReach>,
 }
 
 impl Picking<'_, '_> {
@@ -241,7 +241,7 @@ impl Picking<'_, '_> {
 /// The picking backend: the widgets under the pointer, per camera, and the
 /// barrier alone outside every open overlay where nothing above the
 /// overlays takes the pointer.
-pub(crate) fn pick_widgets(picking: Picking, mut hits: MessageWriter<PointerHits>) {
+pub(crate) fn pick_widgets(mut picking: Picking, mut hits: MessageWriter<PointerHits>) {
     let Some(at) = mouse_cell(&picking.pointers, *picking.cell) else {
         return;
     };
@@ -259,7 +259,8 @@ pub(crate) fn pick_widgets(picking: Picking, mut hits: MessageWriter<PointerHits
             ));
         }
     }
-    if picking.modal.outside(at) && layers.is_empty() && !picking.reach.0 {
+    picking.reach.0 |= !layers.is_empty();
+    if picking.modal.outside(at) && !picking.reach.0 {
         hits.write_batch(picking.barrier_hit(at));
         return;
     }
