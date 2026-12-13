@@ -1,0 +1,14 @@
+---
+source: tests/widgets/toast.rs
+expression: composed_frame(&app)
+---
+                                        
+                                        
+                                        
+                                        
+                                        
+               the day would not        
+               parse                    
+                                        
+                                        
+                                saved

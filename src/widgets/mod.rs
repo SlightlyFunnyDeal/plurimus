@@ -29,6 +29,7 @@ mod self_update;
 mod slider;
 mod tabbar;
 mod table;
+mod toast;
 
 pub use bevy_ui_widgets::{
     ActiveDescendant, Button, Checkbox, ControlOrientation, ListBox, ListBoxMultiSelect, ListItem,
@@ -57,6 +58,9 @@ pub use table::{
     TableGeometry, TableHeader, TableHeaderClick, TableKeys, TableLayout, TableMultiSelect,
     TablePosition, TableRow, TableSelection, TableStripe, table, table_footer, table_header,
     table_row,
+};
+pub use toast::{
+    Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, toast,
 };
 
 pub(crate) use button::style_buttons;
@@ -133,6 +137,7 @@ impl Plugin for WidgetsPlugin {
         add_stylists(app);
         add_observers(app);
         file_picker::install(app);
+        toast::install(app);
     }
 }
 
