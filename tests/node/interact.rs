@@ -8,8 +8,8 @@ use bevy_input_focus::InputFocus;
 use bevy_input_focus::tab_navigation::TabIndex;
 use bevy_math::Vec3;
 use bevy_ui::widget::Text;
-use bevy_ui::{FlexDirection, GlobalZIndex, Node, PositionType, UiRect, Val};
-use plurimus::bevy_camera::Camera;
+use bevy_ui::{FlexDirection, GlobalZIndex, Node, PositionType, UiRect, UiTargetCamera, Val};
+use plurimus::bevy_camera::{Camera, ClearColorConfig};
 use plurimus::bevy_picking::Pickable;
 use plurimus::bevy_picking::events::{PointerCancel, PointerClick, PointerPress};
 use plurimus::bevy_ui_widgets::Button;
@@ -303,6 +303,116 @@ fn a_press_outside_a_modal_dismisses_it_with_no_default_camera() {
     settle(&mut app);
 
     click(&mut app, 14, 1);
+
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+}
+
+/// The terminal camera `app` spawns, and a second drawn over it.
+fn two_cameras(app: &mut App) -> (Entity, Entity) {
+    let base = app
+        .world_mut()
+        .query_filtered::<Entity, With<TerminalCamera>>()
+        .single(app.world())
+        .unwrap();
+    let top = app
+        .world_mut()
+        .spawn((
+            TerminalCamera::default(),
+            Camera {
+                order: 1,
+                clear_color: ClearColorConfig::None,
+                ..Camera::default()
+            },
+        ))
+        .id();
+    (base, top)
+}
+
+/// A page of nodes on `camera`, right of a modal's rect, holding a button.
+fn page_on(app: &mut App, camera: Entity) -> Entity {
+    let page = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(12.0),
+                width: Val::Px(8.0),
+                height: Val::Px(6.0),
+                ..Node::default()
+            },
+            UiTargetCamera(camera),
+        ))
+        .id();
+    button(app, page)
+}
+
+fn modal_on(app: &mut App, camera: Entity) {
+    app.world_mut().spawn((
+        ModalOpen,
+        UiWidget::default(),
+        UiCamera(camera),
+        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
+    ));
+}
+
+/// A modal on a camera drawn over another shields that camera's nodes,
+/// though they come later in the stack.
+#[test]
+fn a_modal_on_a_higher_camera_shields_a_lower_camera_s_later_nodes() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let (base, top) = two_cameras(&mut app);
+    modal_on(&mut app, top);
+    let beneath = page_on(&mut app, base);
+    settle(&mut app);
+
+    click(&mut app, 13, 0);
+
+    assert_eq!(
+        activations(&app),
+        &[] as &[Entity],
+        "{beneath:?} is beneath"
+    );
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+}
+
+/// Nodes on a camera drawn over a modal's are above it, though they come
+/// earlier in the stack.
+#[test]
+fn a_higher_camera_s_earlier_nodes_are_above_a_lower_camera_s_modal() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let (base, top) = two_cameras(&mut app);
+    let above = page_on(&mut app, top);
+    modal_on(&mut app, base);
+    settle(&mut app);
+
+    click(&mut app, 13, 0);
+
+    assert_eq!(activations(&app), &[above]);
+    assert_eq!(dismissals(&app), &[] as &[DismissCause]);
+}
+
+/// A root that is a widget as well as a node confines by its widget area.
+/// Its node, laid out elsewhere, holds the modal's own place in the stack
+/// and is not above it, so a press there is outside and dismisses.
+#[test]
+fn a_press_on_a_modal_root_s_node_outside_its_widget_area_dismisses() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    app.world_mut().spawn((
+        Node {
+            width: Val::Px(4.0),
+            height: Val::Px(1.0),
+            ..Node::default()
+        },
+        ModalOpen,
+        UiWidget::default(),
+        UiArea::Fixed(Rect::new(10, 4, 4, 1)),
+    ));
+    settle(&mut app);
+
+    click(&mut app, 1, 0);
 
     assert_eq!(dismissals(&app), &[DismissCause::Press]);
 }
