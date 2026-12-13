@@ -9,6 +9,7 @@ use bevy_ecs::prelude::{Component, Query, Ref, Res, Resource, With, Without};
 use bevy_text::TextColor;
 use bevy_ui::{BackgroundColor, BorderColor};
 
+use super::countdown::ToastCountdown;
 use super::{Toast, ToastText};
 use crate::ui::style::StylistDisabled;
 
@@ -183,6 +184,7 @@ pub(super) fn style_toasts(
     theme: Res<ToastTheme>,
     mut toasts: Query<Styled, (With<Toast>, Without<StylistDisabled>)>,
     mut texts: Query<&mut TextColor, With<ToastText>>,
+    mut countdowns: Query<&mut BorderColor, (With<ToastCountdown>, Without<Toast>)>,
 ) {
     for (kind, mut background, mut border, children) in &mut toasts {
         if !theme.is_changed() && !kind.is_changed() {
@@ -194,6 +196,9 @@ pub(super) fn style_toasts(
         for &child in children.into_iter().flatten() {
             if let Ok(mut text) = texts.get_mut(child) {
                 text.set_if_neq(TextColor(look.text));
+            }
+            if let Ok(mut countdown) = countdowns.get_mut(child) {
+                countdown.set_if_neq(BorderColor::all(look.countdown));
             }
         }
     }

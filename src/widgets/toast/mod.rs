@@ -12,7 +12,13 @@
 //! of one pixel per cell: an app that sets another, or a window skin, gives
 //! the stack and its toasts a `Node` of its own. Toasts draw through
 //! [`NodePlugin`](crate::ui::node::NodePlugin).
+//!
+//! A timed toast shows the share of its life left along its bottom border,
+//! in its look's [`countdown`](ToastLook::countdown) colour: a run that
+//! shortens a cell at a time in a terminal, and a line that shortens in a
+//! window.
 
+mod countdown;
 mod theme;
 
 use core::time::Duration;
@@ -44,6 +50,7 @@ pub use theme::{ToastKind, ToastLook, ToastTheme};
 #[require(Node = toast_node(), ToastKind = ToastKind::INFO)]
 pub struct Toast {
     life: Life,
+    started: Duration,
     deadline: Option<Duration>,
     told: u64,
 }
@@ -62,6 +69,7 @@ impl Toast {
     pub const fn lasting(life: Duration) -> Self {
         Self {
             life: Life::Lasting(life),
+            started: Duration::ZERO,
             deadline: None,
             told: 0,
         }
@@ -72,6 +80,7 @@ impl Toast {
     pub const fn sticky() -> Self {
         Self {
             life: Life::Sticky,
+            started: Duration::ZERO,
             deadline: None,
             told: 0,
         }
@@ -184,7 +193,13 @@ pub(crate) fn install(app: &mut App) {
     // `Update` before its first frame is drawn.
     app.add_systems(
         PostUpdate,
-        (expire_toasts, cap_stacks, theme::style_toasts)
+        (
+            expire_toasts,
+            cap_stacks,
+            countdown::sync_countdowns,
+            theme::style_toasts,
+            countdown::tick_countdowns,
+        )
             .chain()
             .before(bevy_ui::UiSystems::Prepare),
     );
@@ -207,7 +222,8 @@ fn start_toast(
     };
     *told += 1;
     toast.told = *told;
-    toast.deadline = life.map(|life| time.elapsed().saturating_add(life));
+    toast.started = time.elapsed();
+    toast.deadline = life.map(|life| toast.started.saturating_add(life));
 }
 
 fn dismiss(commands: &mut Commands, entity: Entity, cause: ToastDismissCause) {

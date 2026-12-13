@@ -1,0 +1,34 @@
+---
+source: tests/widgets/toast.rs
+expression: "plurimus::testing::composed_styled_frame(&app)"
+---
+                                        
+                                        
+                                        
+                                        
+                                        
+                                        
+                                        
+                                        
+                           ┌──────────┐ 
+                           │ abcdefgh │ 
+                           └──────────┘ 
+                                        
+--
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbba
+aaaaaaaaaaaaaaaaaaaaaaaaaaabcddddddddcba
+aaaaaaaaaaaaaaaaaaaaaaaaaaabeeeeebbbbbba
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+a: fg:Some(Reset) bg:Some(Reset) mods:NONE
+b: fg:Some(Rgb(95, 143, 215)) bg:Some(Rgb(28, 28, 36)) mods:NONE
+c: fg:Some(Reset) bg:Some(Rgb(28, 28, 36)) mods:NONE
+d: fg:Some(Rgb(228, 228, 232)) bg:Some(Rgb(28, 28, 36)) mods:NONE
+e: fg:Some(Rgb(255, 0, 255)) bg:Some(Rgb(28, 28, 36)) mods:NONE

@@ -5,6 +5,7 @@ use core::time::Duration;
 
 use bevy_app::App;
 use bevy_color::Color;
+use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{ChildOf, On, ResMut, Resource};
 use bevy_text::TextColor;
@@ -360,4 +361,144 @@ fn a_toast_spawned_in_update_is_styled_in_its_first_frame() {
         "{}",
         composed_frame(&app)
     );
+}
+
+const RUN: Color = Color::srgb(1.0, 0.0, 1.0);
+
+/// News living `life` whose countdown is drawn in [`RUN`]. Its eight
+/// cells of message and a cell of padding each side leave ten between the
+/// corners.
+fn timed(app: &mut App, life: u64) -> (Entity, Entity) {
+    timed_saying(app, life, "abcdefgh")
+}
+
+fn timed_saying(app: &mut App, life: u64, message: &str) -> (Entity, Entity) {
+    let theme = app.world().resource::<ToastTheme>().clone();
+    let look = theme
+        .look(ToastKind::INFO)
+        .with_life(Some(Duration::from_secs(life)))
+        .with_countdown(RUN);
+    app.insert_resource(theme.with(ToastKind::INFO, look));
+    let stack = stack(app, 3);
+    let toast = say(app, stack, ToastKind::INFO, message);
+    (stack, toast)
+}
+
+/// How many cells of the toast's bottom border are drawn in [`RUN`].
+fn run_cells(app: &App, toast: Entity) -> usize {
+    let rect = app.world().get::<ComputedNodeRect>(toast).unwrap().rect;
+    let buffer = composed_buffer(app);
+    let bottom = rect.y + rect.height - 1;
+    (rect.x..rect.x + rect.width)
+        .filter(|&x| buffer[(x, bottom)].fg == CellColor::Rgb(0xff, 0x00, 0xff))
+        .count()
+}
+
+fn countdown_of(app: &App, toast: Entity) -> Option<Entity> {
+    let children = app.world().get::<bevy_ecs::hierarchy::Children>(toast)?;
+    children
+        .iter()
+        .copied()
+        .find(|&child| app.world().get::<bevy_ui::widget::Text>(child).is_none())
+}
+
+#[test]
+fn a_timed_toast_s_bottom_edge_shortens_with_its_life() {
+    let mut app = app();
+    let (_, toast) = timed(&mut app, 10);
+
+    seconds(&mut app, 2);
+    assert_eq!(run_cells(&app, toast), 8, "{}", composed_frame(&app));
+    seconds(&mut app, 1);
+    assert_eq!(run_cells(&app, toast), 7, "{}", composed_frame(&app));
+    seconds(&mut app, 2);
+    assert_eq!(run_cells(&app, toast), 5, "{}", composed_frame(&app));
+    seconds(&mut app, 4);
+    assert_eq!(run_cells(&app, toast), 1, "{}", composed_frame(&app));
+}
+
+#[test]
+fn a_countdown_halfway_through_is_drawn_over_the_border() {
+    let mut app = app();
+    timed(&mut app, 10);
+    seconds(&mut app, 5);
+
+    insta::assert_snapshot!(plurimus::testing::composed_styled_frame(&app));
+}
+
+/// A countdown is laid out again only when a cell of it changes, not every
+/// frame its share does.
+#[test]
+fn a_countdown_is_written_only_when_a_cell_changes() {
+    let mut app = app();
+    let (_, toast) = timed(&mut app, 100);
+    seconds(&mut app, 3);
+    let countdown = countdown_of(&app, toast).unwrap();
+    let written = |app: &App| {
+        app.world()
+            .entity(countdown)
+            .get_ref::<bevy_ui::Node>()
+            .unwrap()
+            .last_changed()
+    };
+
+    let before = written(&app);
+    seconds(&mut app, 1);
+    assert_eq!(written(&app), before, "97% and 96% are both nine cells");
+    assert_eq!(run_cells(&app, toast), 9);
+
+    seconds(&mut app, 7);
+    assert_ne!(written(&app), before, "89% is eight cells");
+    assert_eq!(run_cells(&app, toast), 8);
+}
+
+#[test]
+fn a_sticky_toast_has_no_countdown_until_it_is_timed() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let failed = say(&mut app, stack, ToastKind::ERROR, "failed");
+    seconds(&mut app, 2);
+    assert_eq!(countdown_of(&app, failed), None);
+
+    app.world_mut()
+        .entity_mut(failed)
+        .insert(Toast::lasting(Duration::from_secs(10)));
+    seconds(&mut app, 2);
+    assert!(countdown_of(&app, failed).is_some());
+
+    app.world_mut().entity_mut(failed).insert(Toast::sticky());
+    app.update();
+    assert_eq!(countdown_of(&app, failed), None);
+}
+
+#[test]
+fn a_countdown_coloured_none_draws_nothing() {
+    let mut app = app();
+    let theme = app.world().resource::<ToastTheme>().clone();
+    let look = theme.look(ToastKind::INFO).with_countdown(Color::NONE);
+    app.insert_resource(theme.with(ToastKind::INFO, look));
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::INFO, "abcdefgh");
+    seconds(&mut app, 2);
+
+    let rect = app.world().get::<ComputedNodeRect>(said).unwrap().rect;
+    let buffer = composed_buffer(&app);
+    let bottom = rect.y + rect.height - 1;
+    let border = CellColor::Rgb(0x5f, 0x8f, 0xd7);
+    assert!(
+        (rect.x..rect.x + rect.width).all(|x| buffer[(x, bottom)].fg == border),
+        "{}",
+        composed_frame(&app)
+    );
+}
+
+/// Seven seconds left of twenty-three, over twenty-three cells, is seven
+/// cells; `7.0 / 23.0 * 23.0` is a hair under seven in `f32`.
+#[test]
+fn a_countdown_on_a_cell_s_edge_is_not_a_cell_short() {
+    let mut app = app();
+    let (_, toast) = timed_saying(&mut app, 23, &"a".repeat(21));
+    seconds(&mut app, 16);
+
+    assert_eq!(run_cells(&app, toast), 7, "{}", composed_frame(&app));
 }
