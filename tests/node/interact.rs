@@ -84,6 +84,72 @@ fn settle(app: &mut App) {
     app.update();
 }
 
+#[derive(Resource, Default)]
+struct Dismissals(Vec<DismissCause>);
+
+fn log_dismissals(app: &mut App) {
+    app.init_resource::<Dismissals>();
+    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
+        log.0.push(dismiss.cause);
+    });
+}
+
+fn dismissals(app: &App) -> &[DismissCause] {
+    &app.world().resource::<Dismissals>().0
+}
+
+/// The terminal camera `app` spawns.
+fn base_camera(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<TerminalCamera>>()
+        .single(app.world())
+        .unwrap()
+}
+
+/// The terminal camera `app` spawns, and a second drawn over it.
+fn two_cameras(app: &mut App) -> (Entity, Entity) {
+    let base = base_camera(app);
+    let top = app
+        .world_mut()
+        .spawn((
+            TerminalCamera::default(),
+            Camera {
+                order: 1,
+                clear_color: ClearColorConfig::None,
+                ..Camera::default()
+            },
+        ))
+        .id();
+    (base, top)
+}
+
+/// A page of nodes on `camera`, right of a modal's rect, holding a button.
+fn page_on(app: &mut App, camera: Entity) -> Entity {
+    let page = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(12.0),
+                width: Val::Px(8.0),
+                height: Val::Px(6.0),
+                ..Node::default()
+            },
+            UiTargetCamera(camera),
+        ))
+        .id();
+    button(app, page)
+}
+
+fn modal_on(app: &mut App, camera: Entity) {
+    app.world_mut().spawn((
+        ModalOpen,
+        UiWidget::default(),
+        UiCamera(camera),
+        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
+    ));
+}
+
 #[test]
 fn a_node_button_activates_by_click_and_enter() {
     let mut app = app();
@@ -231,24 +297,7 @@ fn a_node_carrying_modal_open_confines_and_dismisses_by_its_laid_out_rect() {
     click(&mut app, 2, 2);
 
     assert_eq!(activations(&app), &[own], "beneath {beneath:?} is covered");
-    assert_eq!(
-        app.world().resource::<Dismissals>().0,
-        [DismissCause::Press]
-    );
-}
-
-#[derive(Resource, Default)]
-struct Dismissals(Vec<DismissCause>);
-
-fn log_dismissals(app: &mut App) {
-    app.init_resource::<Dismissals>();
-    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
-        log.0.push(dismiss.cause);
-    });
-}
-
-fn dismissals(app: &App) -> &[DismissCause] {
-    &app.world().resource::<Dismissals>().0
+    assert_eq!(dismissals(&app), [DismissCause::Press]);
 }
 
 /// A root stacked above an open overlay and outside it, as an app's own
@@ -257,22 +306,9 @@ fn dismissals(app: &App) -> &[DismissCause] {
 fn a_node_above_an_open_overlay_takes_a_press_outside_it() {
     let mut app = app();
     log_dismissals(&mut app);
-    app.world_mut().spawn((
-        ModalOpen,
-        UiWidget::default(),
-        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
-    ));
-    let bar = app
-        .world_mut()
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(12.0),
-            width: Val::Px(8.0),
-            height: Val::Px(6.0),
-            ..Node::default()
-        })
-        .id();
-    let above = button(&mut app, bar);
+    let base = base_camera(&mut app);
+    modal_on(&mut app, base);
+    let above = page_on(&mut app, base);
     settle(&mut app);
 
     click(&mut app, 13, 0);
@@ -288,71 +324,14 @@ fn a_node_above_an_open_overlay_takes_a_press_outside_it() {
 fn a_press_outside_a_modal_dismisses_it_with_no_default_camera() {
     let mut app = app();
     log_dismissals(&mut app);
-    let camera = app
-        .world_mut()
-        .query_filtered::<Entity, With<TerminalCamera>>()
-        .single(app.world())
-        .unwrap();
+    let camera = base_camera(&mut app);
     app.world_mut().get_mut::<Camera>(camera).unwrap().is_active = false;
-    app.world_mut().spawn((
-        ModalOpen,
-        UiWidget::default(),
-        UiCamera(camera),
-        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
-    ));
+    modal_on(&mut app, camera);
     settle(&mut app);
 
     click(&mut app, 14, 1);
 
     assert_eq!(dismissals(&app), &[DismissCause::Press]);
-}
-
-/// The terminal camera `app` spawns, and a second drawn over it.
-fn two_cameras(app: &mut App) -> (Entity, Entity) {
-    let base = app
-        .world_mut()
-        .query_filtered::<Entity, With<TerminalCamera>>()
-        .single(app.world())
-        .unwrap();
-    let top = app
-        .world_mut()
-        .spawn((
-            TerminalCamera::default(),
-            Camera {
-                order: 1,
-                clear_color: ClearColorConfig::None,
-                ..Camera::default()
-            },
-        ))
-        .id();
-    (base, top)
-}
-
-/// A page of nodes on `camera`, right of a modal's rect, holding a button.
-fn page_on(app: &mut App, camera: Entity) -> Entity {
-    let page = app
-        .world_mut()
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(12.0),
-                width: Val::Px(8.0),
-                height: Val::Px(6.0),
-                ..Node::default()
-            },
-            UiTargetCamera(camera),
-        ))
-        .id();
-    button(app, page)
-}
-
-fn modal_on(app: &mut App, camera: Entity) {
-    app.world_mut().spawn((
-        ModalOpen,
-        UiWidget::default(),
-        UiCamera(camera),
-        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
-    ));
 }
 
 /// A modal on a camera drawn over another shields that camera's nodes,
@@ -458,17 +437,31 @@ fn a_popover_overhanging_an_open_dialog_takes_a_press_there() {
     assert_eq!(dismissals(&app), &[] as &[DismissCause]);
 }
 
+/// A modal spawned this frame has no place in the stack yet, so it shields
+/// everything until it is placed: a node it opens over, outside its rect,
+/// is not reached in that frame, and the press dismisses it.
+#[test]
+fn a_modal_spawned_this_frame_shields_what_it_opens_over() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let base = base_camera(&mut app);
+    page_on(&mut app, base);
+    settle(&mut app);
+    modal_on(&mut app, base);
+
+    send_press_at(&mut app, 13, 0);
+
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+}
+
 /// A widget spawned over an open overlay has no place in the stack for its
 /// first frame, so it is shielded until it is placed, and then reached.
 #[test]
 fn a_widget_spawned_over_an_open_overlay_is_shielded_until_it_is_placed() {
     let mut app = app();
     log_dismissals(&mut app);
-    app.world_mut().spawn((
-        ModalOpen,
-        UiWidget::default(),
-        UiArea::Fixed(Rect::new(0, 0, 10, 6)),
-    ));
+    let base = base_camera(&mut app);
+    modal_on(&mut app, base);
     settle(&mut app);
     let late = app
         .world_mut()

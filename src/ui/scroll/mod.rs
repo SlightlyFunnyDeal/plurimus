@@ -252,21 +252,17 @@ impl WheelRoute<'_, '_> {
     fn target(&self, position: Position, step: (i32, i32)) -> Option<Entity> {
         self.targets
             .iter()
-            .filter(|(entity, area, index, scroll, camera)| {
-                area.0.contains(position)
-                    && consumes(*scroll, area.0, step)
-                    && self
-                        .modal
-                        .admits(position, *entity, Some(self.modal.key(camera.0, index.0)))
-                    && self.block.admits(*entity, **index)
+            .filter(|(_, area, _, scroll, _)| {
+                area.0.contains(position) && consumes(*scroll, area.0, step)
             })
-            .max_by_key(|(entity, area, index, _, camera)| {
-                (
-                    self.modal.key(camera.0, index.0),
-                    z_order_key(*entity, **index, area.0),
-                )
+            .filter_map(|(entity, area, index, _, camera)| {
+                let key = self.modal.key(camera.0, index.0);
+                (self.modal.admits(position, entity, Some(key))
+                    && self.block.admits(entity, *index))
+                .then(|| (key, z_order_key(entity, *index, area.0)))
             })
-            .map(|(entity, ..)| entity)
+            .max()
+            .map(|(_, (.., entity))| entity)
     }
 }
 

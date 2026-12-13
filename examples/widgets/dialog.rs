@@ -4,23 +4,19 @@
 //! and stay clickable.
 
 use bevy_app::{App, Update};
-use bevy_ecs::prelude::{
-    Added, Bundle, ChildOf, Commands, Component, Entity, On, Query, ResMut, With,
-};
+use bevy_ecs::prelude::{Added, ChildOf, Commands, Component, Entity, On, Query, ResMut, With};
 use bevy_ui::widget::Text;
 use bevy_ui::{
-    BackgroundColor, BorderColor, BorderRadius, FlexDirection, Node, PositionType, UiRect,
-    UiTargetCamera, Val,
+    BackgroundColor, BorderColor, FlexDirection, Node, PositionType, UiRect, UiTargetCamera, Val,
 };
-use plurimus::bevy_input_focus::tab_navigation::{TabGroup, TabIndex};
+use plurimus::bevy_input_focus::tab_navigation::TabGroup;
 use plurimus::bevy_input_focus::{FocusCause, InputFocus};
-use plurimus::bevy_ui_widgets::Button;
+use plurimus::ui::Activate;
 use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
-use plurimus::ui::{Activate, Hovered};
 use plurimus::widgets::{Popover, ToastKind, ToastStack, toast};
 
 use crate::BevyUiCamera;
-use crate::bevy_ui_side::{IDLE_BORDER, NORMAL};
+use crate::bevy_ui_side::{IDLE_BORDER, NORMAL, node_button};
 
 const WIDTH: f32 = 30.0;
 const HEIGHT: f32 = 7.0;
@@ -83,10 +79,10 @@ pub(crate) fn open_dialog(
         ))
         .id();
     commands
-        .spawn((dialog_button("toast", 0), ChildOf(row)))
+        .spawn((node_button("toast", 9.0, 0), ChildOf(row)))
         .observe(raise_toast);
     commands
-        .spawn((dialog_button("close", 1), FocusOnOpen, ChildOf(row)))
+        .spawn((node_button("close", 9.0, 1), FocusOnOpen, ChildOf(row)))
         .observe(move |_on: On<Activate>, mut commands: Commands| {
             commands.trigger(ModalDismiss::new(root, DismissCause::Requested));
         });
@@ -111,24 +107,6 @@ fn dialog_node() -> Node {
         row_gap: Val::Px(1.0),
         ..Node::default()
     }
-}
-
-fn dialog_button(label: &'static str, tab: i32) -> impl Bundle {
-    (
-        Node {
-            width: Val::Px(9.0),
-            height: Val::Px(3.0),
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(1.0)),
-            ..Node::default()
-        },
-        Button,
-        Hovered::default(),
-        TabIndex(tab),
-        Text::from(label),
-        BackgroundColor(NORMAL),
-        BorderColor::from(IDLE_BORDER),
-    )
 }
 
 fn raise_toast(_on: On<Activate>, stacks: Query<Entity, With<ToastStack>>, mut commands: Commands) {

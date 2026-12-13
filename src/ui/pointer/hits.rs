@@ -29,8 +29,8 @@ pub(crate) fn stack_depth(position: u32) -> f32 {
 
 /// Whether a pick survived an open modal under the pointer this frame and
 /// takes the pointer, so neither the barrier nor a wheel tick dismisses
-/// the modal there. The node pass sets it, and the widget backend adds its
-/// own picks.
+/// the modal there. The node pass sets it afresh each frame, and the
+/// widget backend, chained after it, adds its own picks.
 #[derive(Resource, Default)]
 pub(crate) struct ModalReach(pub(crate) bool);
 
@@ -72,8 +72,8 @@ impl NodeHits<'_, '_> {
     fn hoverable(&self, picked: Entity) -> bool {
         self.pickables
             .get(picked)
-            .is_ok_and(|pickable| pickable.is_hoverable)
-            || !self.pickables.contains(picked)
+            .ok()
+            .is_none_or(|pickable| pickable.is_hoverable)
     }
 }
 
@@ -90,9 +90,9 @@ pub(crate) fn confine_hits(
 ) {
     nodes.blockers.0.clear();
     nodes.reach.0 = false;
-    let at = mouse_cell(&pointers, *cell);
+    let shielded_at = mouse_cell(&pointers, *cell).filter(|_| modal.is_open());
     for pointer_hits in hits.read() {
-        if let Some(at) = at.filter(|_| modal.is_open()) {
+        if let Some(at) = shielded_at {
             pointer_hits.picks.retain(|(entity, hit)| {
                 let key = nodes
                     .stacked(*entity)

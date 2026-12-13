@@ -247,26 +247,25 @@ pub(crate) fn pick_widgets(mut picking: Picking, mut hits: MessageWriter<Pointer
     let Some(at) = mouse_cell(&picking.pointers, *picking.cell) else {
         return;
     };
-    let mut layers = Vec::new();
+    let mut picked = false;
     for (camera, settings, viewport) in &picking.cameras {
         if !viewport.0.contains(at) {
             continue;
         }
         let picks = picking.on_camera(camera, at);
         if !picks.is_empty() {
-            layers.push(PointerHits::new(
+            picked = true;
+            hits.write(PointerHits::new(
                 PointerId::Mouse,
                 picks,
                 layer(settings.order),
             ));
         }
     }
-    picking.reach.0 |= !layers.is_empty();
+    picking.reach.0 |= picked;
     if picking.modal.outside(at) && !picking.reach.0 {
         hits.write_batch(picking.barrier_hit(at));
-        return;
     }
-    hits.write_batch(layers);
 }
 
 pub(crate) fn mouse_cell(

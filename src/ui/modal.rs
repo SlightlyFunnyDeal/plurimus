@@ -17,7 +17,7 @@ use core::iter;
 use crate::ratatui_core::layout::{Position, Rect};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Or, Query, With};
-use bevy_ecs::query::QueryItem;
+use bevy_ecs::query::QueryData;
 use bevy_ecs::system::SystemParam;
 
 use crate::ui::interaction::ComputedWidgetArea;
@@ -76,14 +76,34 @@ pub enum DismissCause {
     Requested,
 }
 
-type OpenRoot = (
-    Entity,
-    Option<&'static ComputedWidgetArea>,
-    Option<&'static ComputedNodeRect>,
-    &'static UiStackIndex,
-    Option<&'static ComputedUiCamera>,
-    Option<&'static ComputedUiTargetCamera>,
-);
+#[derive(QueryData)]
+struct OpenRoot {
+    entity: Entity,
+    widget: Option<&'static ComputedWidgetArea>,
+    node: Option<&'static ComputedNodeRect>,
+    index: &'static UiStackIndex,
+    widget_camera: Option<&'static ComputedUiCamera>,
+    node_camera: Option<&'static ComputedUiTargetCamera>,
+}
+
+// A root that is a widget is placed and drawn as one; a node that is not a
+// widget, by its layout.
+impl OpenRootItem<'_, '_> {
+    fn area(&self) -> Rect {
+        self.widget.map_or_else(
+            || self.node.map_or(Rect::ZERO, |node| node.visible),
+            |area| area.0,
+        )
+    }
+
+    fn camera(&self) -> Option<Entity> {
+        if self.widget.is_some() {
+            self.widget_camera.and_then(|camera| camera.0)
+        } else {
+            self.node_camera.and_then(ComputedUiTargetCamera::get)
+        }
+    }
+}
 
 /// A place in the one order the compositor draws in and picking ranks by:
 /// a camera's order, then a position in the stack.
@@ -95,15 +115,6 @@ pub(crate) struct StackKey(isize, u32);
 const UNPLACED: StackKey = StackKey(isize::MAX, u32::MAX);
 
 type Geometry = Or<(With<ComputedWidgetArea>, With<ComputedNodeRect>)>;
-
-/// An open root's geometry: its widget area, or the visible rect of a node
-/// that is not a widget.
-fn area((_, widget, node, ..): QueryItem<'_, '_, OpenRoot>) -> Rect {
-    widget.map_or_else(
-        || node.map_or(Rect::ZERO, |node| node.visible),
-        |area| area.0,
-    )
-}
 
 /// The open-modal state the picking backend and the wheel router consult.
 #[derive(SystemParam)]
@@ -154,8 +165,8 @@ impl ModalGuard<'_, '_> {
     }
 
     pub(crate) fn dismiss_all(&self, cause: DismissCause, commands: &mut Commands) {
-        for (root, ..) in self.open.iter() {
-            commands.trigger(ModalDismiss::new(root, cause));
+        for root in self.open.iter() {
+            commands.trigger(ModalDismiss::new(root.entity, cause));
         }
     }
 
@@ -163,13 +174,13 @@ impl ModalGuard<'_, '_> {
     /// there were any.
     pub(crate) fn dismiss_unowned(&self, toggle: Entity, commands: &mut Commands) -> bool {
         let mut dismissed = false;
-        for (root, ..) in self.open.iter() {
+        for root in self.open.iter() {
             if !self
                 .parents
-                .iter_ancestors(root)
+                .iter_ancestors(root.entity)
                 .any(|owner| owner == toggle)
             {
-                commands.trigger(ModalDismiss::new(root, DismissCause::Toggle));
+                commands.trigger(ModalDismiss::new(root.entity, DismissCause::Toggle));
                 dismissed = true;
             }
         }
@@ -180,16 +191,11 @@ impl ModalGuard<'_, '_> {
     fn top(&self) -> Option<(StackKey, Option<Entity>)> {
         self.open
             .iter()
-            .map(|(_, widget, _, index, widget_camera, node_camera)| {
-                let camera = if widget.is_some() {
-                    widget_camera.and_then(|camera| camera.0)
-                } else {
-                    node_camera.and_then(ComputedUiTargetCamera::get)
-                };
-                let key = if index.0 == 0 {
-                    UNPLACED
-                } else {
-                    self.key(camera, index.0)
+            .map(|root| {
+                let camera = root.camera();
+                let key = match root.index.0 {
+                    0 => UNPLACED,
+                    index => self.key(camera, index),
                 };
                 (key, camera)
             })
@@ -201,12 +207,12 @@ impl ModalGuard<'_, '_> {
     }
 
     fn confines(&self, position: Position) -> bool {
-        self.open.iter().any(|root| area(root).contains(position))
+        self.open.iter().any(|root| root.area().contains(position))
     }
 
     fn contains(&self, position: Position, entity: Entity) -> bool {
         self.open
             .get(entity)
-            .is_ok_and(|root| area(root).contains(position))
+            .is_ok_and(|root| root.area().contains(position))
     }
 }
