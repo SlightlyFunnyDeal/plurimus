@@ -68,13 +68,15 @@ impl NodeHits<'_, '_> {
                 Some((entity, position, blocks))
             })
     }
+}
 
-    fn hoverable(&self, picked: Entity) -> bool {
-        self.pickables
-            .get(picked)
-            .ok()
-            .is_none_or(|pickable| pickable.is_hoverable)
-    }
+/// Whether bevy's hover map keeps `picked`: one with no [`Pickable`] is
+/// hoverable.
+pub(crate) fn hoverable(pickables: &Query<&Pickable>, picked: Entity) -> bool {
+    pickables
+        .get(picked)
+        .ok()
+        .is_none_or(|pickable| pickable.is_hoverable)
 }
 
 /// While an overlay is open, drops every other backend's picks it shields,
@@ -102,7 +104,7 @@ pub(crate) fn confine_hits(
             let reached = pointer_hits
                 .picks
                 .iter()
-                .any(|(entity, _)| nodes.hoverable(*entity));
+                .any(|(entity, _)| hoverable(&nodes.pickables, *entity));
             nodes.reach.0 |= reached;
         }
         // `bevy_ui` reports down to the first node that blocks, so only the

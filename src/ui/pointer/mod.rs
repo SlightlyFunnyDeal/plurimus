@@ -29,6 +29,7 @@ use bevy_ecs::system::SystemParam;
 use bevy_input_focus::tab_navigation::TabIndex;
 use bevy_input_focus::{FocusCause, InputFocus, InputFocusVisible};
 use bevy_math::{Vec2, Vec3};
+use bevy_picking::Pickable;
 use bevy_picking::backend::{HitData, PointerHits};
 use bevy_picking::events::{Pointer, PointerClick, PointerPress, PointerRelease};
 use bevy_picking::hover::PointerCaptureMap;
@@ -42,7 +43,7 @@ use crate::ui::interaction::{
     ComputedDisabled, ComputedWidgetArea, Hovered, PressFocusDisabled, Pressed, z_order_key,
 };
 use crate::ui::modal::{DismissCause, ModalGuard, ModalOpen, ModalityToggle};
-use crate::ui::pointer::hits::{ModalReach, stack_depth};
+use crate::ui::pointer::hits::{ModalReach, hoverable, stack_depth};
 
 /// Where `bevy_ui` reports a camera's nodes, above `camera.order`, and so
 /// where its widgets are reported too.
@@ -190,6 +191,7 @@ pub(crate) struct Picking<'w, 's> {
     toggles: Query<'w, 's, Target, LiveToggle>,
     modal: ModalGuard<'w, 's>,
     barrier: Query<'w, 's, Entity, With<ModalBarrier>>,
+    pickables: Query<'w, 's, &'static Pickable>,
     reach: ResMut<'w, ModalReach>,
 }
 
@@ -205,10 +207,12 @@ impl Picking<'_, '_> {
             .iter()
             .filter(|(_, area, ..)| area.0.contains(at))
             .max_by_key(|(entity, area, _, index)| z_order_key(*entity, **index, area.0));
-        let fallback = || self.modal.top_camera().or(self.default_camera.0);
         let (entity, camera) = match toggle {
-            Some((entity, _, camera, _)) => (entity, camera.0.or_else(fallback)?),
-            None => (self.barrier.single().ok()?, fallback()?),
+            Some((entity, _, camera, _)) => (entity, camera.0?),
+            None => (
+                self.barrier.single().ok()?,
+                self.modal.top_camera().or(self.default_camera.0)?,
+            ),
         };
         Some(PointerHits::new(
             PointerId::Mouse,
@@ -254,7 +258,9 @@ pub(crate) fn pick_widgets(mut picking: Picking, mut hits: MessageWriter<Pointer
         }
         let picks = picking.on_camera(camera, at);
         if !picks.is_empty() {
-            picked = true;
+            picked |= picks
+                .iter()
+                .any(|(entity, _)| hoverable(&picking.pickables, *entity));
             hits.write(PointerHits::new(
                 PointerId::Mouse,
                 picks,

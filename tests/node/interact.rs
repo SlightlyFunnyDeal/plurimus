@@ -317,6 +317,31 @@ fn a_node_above_an_open_overlay_takes_a_press_outside_it() {
     assert_eq!(dismissals(&app), &[] as &[DismissCause]);
 }
 
+/// A widget above an open overlay that ignores the pointer does not take
+/// it, so a press on it outside the overlay dismisses as on nothing.
+#[test]
+fn a_widget_above_an_open_overlay_that_ignores_the_pointer_gives_way() {
+    let mut app = app();
+    log_dismissals(&mut app);
+    let base = base_camera(&mut app);
+    modal_on(&mut app, base);
+    let ignored = app
+        .world_mut()
+        .spawn((
+            plurimus::widgets::button("ignored"),
+            UiArea::Fixed(Rect::new(12, 0, 8, 3)),
+            Pickable::IGNORE,
+        ))
+        .id();
+    count_activations(&mut app, ignored);
+    settle(&mut app);
+
+    click(&mut app, 14, 1);
+
+    assert_eq!(activations(&app), &[] as &[Entity]);
+    assert_eq!(dismissals(&app), &[DismissCause::Press]);
+}
+
 /// With no camera active there is no default camera, and the barrier is
 /// picked on the topmost modal's own camera: a press outside still
 /// dismisses it.

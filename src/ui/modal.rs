@@ -66,9 +66,10 @@ impl ModalDismiss {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DismissCause {
-    /// A press outside every open modal.
+    /// A press outside every open modal, over nothing stacked above them.
     Press,
-    /// A wheel tick outside every open modal.
+    /// A wheel tick outside every open modal, over nothing stacked above
+    /// them.
     Wheel,
     /// A press on a [`ModalityToggle`] that does not own the modal.
     Toggle,
