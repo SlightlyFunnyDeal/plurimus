@@ -373,8 +373,8 @@ fn a_higher_camera_s_earlier_nodes_are_above_a_lower_camera_s_modal() {
 }
 
 /// A root that is a widget as well as a node confines by its widget area.
-/// Its node, laid out elsewhere, holds the modal's own place in the stack
-/// and is not above it, so a press there is outside and dismisses.
+/// Its node, laid out elsewhere, ranks just below the modal's own place,
+/// so a press there is outside and dismisses.
 #[test]
 fn a_press_on_a_modal_root_s_node_outside_its_widget_area_dismisses() {
     let mut app = app();

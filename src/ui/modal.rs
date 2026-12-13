@@ -155,7 +155,7 @@ impl ModalGuard<'_, '_> {
         self.top().and_then(|(_, camera)| camera)
     }
 
-    /// Whether `position` lies outside every open modal.
+    /// Whether a modal is open and `position` lies outside every one.
     pub(crate) fn outside(&self, position: Position) -> bool {
         self.is_open() && !self.confines(position)
     }
@@ -187,7 +187,6 @@ impl ModalGuard<'_, '_> {
         dismissed
     }
 
-    // The topmost open modal's place and camera.
     fn top(&self) -> Option<(StackKey, Option<Entity>)> {
         self.open
             .iter()
