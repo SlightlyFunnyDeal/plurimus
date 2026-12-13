@@ -4,12 +4,14 @@
 //! holding focus highlights its border), Enter/Space activates, arrows
 //! adjust the focused slider and walk open menus, the mouse
 //! hovers/clicks/drags, the menu resets the demo or disables every
-//! widget, Esc unfocuses, `q` with nothing focused or ctrl-c quits.
+//! widget, `t` with nothing focused raises a toast, Esc unfocuses and then
+//! closes the newest toast, `q` with nothing focused or ctrl-c quits.
 //!
 //! Laid out for a terminal of roughly 80x30 or larger.
 
 mod bevy_ui_side;
 mod themed;
+mod toasts;
 
 #[cfg(test)]
 mod tests;
@@ -22,12 +24,14 @@ use bevy_ecs::prelude::{
     Commands, Component, Entity, Has, IntoScheduleConfigs, MessageReader, MessageWriter, On, Or,
     Query, Res, ResMut, Resource, With, Without,
 };
+use bevy_ecs::system::SystemParam;
+use bevy_window::Window;
 use plurimus::TerminalPlugins;
 use plurimus::backend::crossterm::CrosstermPlugin;
 use plurimus::bevy_camera::Camera;
 use plurimus::bevy_input::ButtonState;
 use plurimus::bevy_input::keyboard::{Key, KeyboardInput};
-use plurimus::bevy_input_focus::InputFocus;
+use plurimus::bevy_input_focus::{FocusedInput, InputFocus};
 use plurimus::bevy_ui_widgets::{Slider as NodeSlider, TextInput as NodeTextInput};
 use plurimus::input::HeldModifiers;
 use plurimus::ratatui_core::layout::Rect;
@@ -105,8 +109,10 @@ fn add_demo(app: &mut App) {
         resize_cameras.before(CameraSystems::ResolveViewports),
     );
     app.add_systems(Update, (anchor_status, update_status, quit_on_key));
+    app.add_observer(unfocus_on_escape);
     themed::add_themed_side(app);
     bevy_ui_side::add_bevy_ui_side(app);
+    toasts::add_toasts(app);
 }
 
 fn spawn_cameras(mut commands: Commands) {
@@ -225,12 +231,28 @@ pub(crate) fn toggle_disabled(
     }
 }
 
+/// What holds focus. The window holds it before any widget does, which
+/// counts as nothing focused.
+#[derive(SystemParam)]
+struct Focus<'w, 's> {
+    focus: ResMut<'w, InputFocus>,
+    windows: Query<'w, 's, (), With<Window>>,
+}
+
+impl Focus<'_, '_> {
+    fn on_widget(&self) -> bool {
+        self.focus
+            .get()
+            .is_some_and(|entity| !self.windows.contains(entity))
+    }
+}
+
 // The text widgets consume plain keys, so `q` only quits while nothing
 // holds focus.
 fn quit_on_key(
     mut keys: MessageReader<KeyboardInput>,
     held: HeldModifiers,
-    mut focus: ResMut<InputFocus>,
+    focus: Focus,
     mut exit: MessageWriter<AppExit>,
 ) {
     for key in keys.read() {
@@ -241,12 +263,23 @@ fn quit_on_key(
             exit.write(AppExit::Success);
             continue;
         }
-        match &key.logical_key {
-            Key::Escape => focus.clear(),
-            Key::Character(c) if c == "q" && focus.get().is_none() => {
-                exit.write(AppExit::Success);
-            }
-            _ => {}
+        if key.logical_key == Key::Character("q".into()) && !focus.on_widget() {
+            exit.write(AppExit::Success);
         }
     }
+}
+
+// Esc gives up focus and goes no further, so one press leaves a widget and
+// the next, reaching the window, closes the newest toast.
+fn unfocus_on_escape(mut input: On<FocusedInput<KeyboardInput>>, mut focus: Focus) {
+    let key = &input.input;
+    if key.state != ButtonState::Pressed
+        || key.repeat
+        || key.logical_key != Key::Escape
+        || !focus.on_widget()
+    {
+        return;
+    }
+    focus.focus.clear();
+    input.propagate(false);
 }

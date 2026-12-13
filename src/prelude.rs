@@ -30,5 +30,5 @@ pub use crate::widgets::file_picker::file_picker;
 pub use crate::widgets::{
     WidgetsPlugin, button, checkbox, list_item, listbox, menu_button, menu_item, menu_popup, pane,
     radio, radio_group, scrollbar, slider, tab_bar, tab_item, table, table_footer, table_header,
-    table_row,
+    table_row, toast, toast_action,
 };

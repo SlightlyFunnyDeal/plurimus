@@ -361,3 +361,35 @@ fn shift_tab_walks_focus_backwards_on_the_legacy_tier() {
     press_key_with(&mut app, Key::Tab, KeyModifiers::default().with_shift(true));
     assert_eq!(app.world().resource::<InputFocus>().get(), Some(button));
 }
+
+#[test]
+fn t_raises_a_toast_and_escape_leaves_focus_before_it_closes_it() {
+    let mut app = headless_app();
+    press_key(&mut app, character('t'));
+    assert!(composed_frame(&app).contains("saved the demo"));
+
+    let button = single::<(With<Button>, Without<MenuButton>, Without<Node>)>(&mut app);
+    set_focus(&mut app, button);
+    press_key(&mut app, Key::Escape);
+    assert_eq!(app.world().resource::<InputFocus>().get(), None);
+    assert!(composed_frame(&app).contains("saved the demo"));
+
+    press_key(&mut app, Key::Escape);
+    assert!(!composed_frame(&app).contains("saved the demo"));
+}
+
+#[test]
+fn the_error_toast_retries_on_r() {
+    let mut app = headless_app();
+    for _ in 0..4 {
+        press_key(&mut app, character('t'));
+    }
+    let frame = composed_frame(&app);
+    assert!(frame.contains("could not sync"), "{frame}");
+    assert!(frame.contains("retry"), "{frame}");
+
+    press_key(&mut app, character('r'));
+    let frame = composed_frame(&app);
+    assert!(!frame.contains("could not sync"), "{frame}");
+    assert!(frame.contains("reconnected"), "{frame}");
+}

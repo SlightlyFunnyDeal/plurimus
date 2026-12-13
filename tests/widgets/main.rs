@@ -47,4 +47,5 @@ mod text_field_caret;
 mod text_field_render;
 mod text_input;
 mod text_input_selection;
+mod toast;
 mod widgets;
