@@ -28,7 +28,7 @@ pub struct ToastKey(pub KeyBinding);
 /// of one reaches the window with no focused widget consuming it. Upstream's
 /// [`TextInput`] blurs itself on `Escape` and lets the press go on; that
 /// press is the field's, and dismisses nothing.
-#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone)]
 pub struct ToastKeys(pub Vec<KeyBinding>);
 
 impl Default for ToastKeys {

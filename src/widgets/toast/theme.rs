@@ -121,7 +121,7 @@ const INFO_LOOK: ToastLook = ToastLook::new(GROUND, Color::srgb_u8(0x5f, 0x8f, 0
 /// The default gives the four stock kinds their lives - info and success
 /// 4 s, warning 8 s, error until dismissed - and fixed RGB colours on a dark
 /// ground, the same in a terminal and a window.
-#[derive(Resource, Debug, Clone, PartialEq)]
+#[derive(Resource, Debug, Clone)]
 pub struct ToastTheme {
     looks: Vec<(ToastKind, ToastLook)>,
 }

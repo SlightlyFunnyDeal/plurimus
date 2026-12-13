@@ -19,7 +19,7 @@ use plurimus::ratatui_core::layout::Rect;
 use plurimus::ratatui_core::style::Color as CellColor;
 use plurimus::ratatui_widgets::paragraph::Paragraph;
 use plurimus::render::TerminalCamera;
-use plurimus::terminal::TerminalSize;
+use plurimus::terminal::{CellSize, TerminalSize};
 use plurimus::testing::{
     character, click, composed_buffer, composed_frame, press_key, repeat_key, scroll_at, set_focus,
 };
@@ -569,6 +569,52 @@ fn a_countdown_on_a_cell_s_edge_is_not_a_cell_short() {
     );
 }
 
+/// Under four-by-eight-pixel cells an app sizes the stack and the toast in
+/// those pixels; the countdown still lies over the bottom border, in whole
+/// cells.
+#[test]
+fn a_countdown_follows_the_border_under_another_cell_size() {
+    let mut app = app();
+    app.insert_resource(CellSize { x: 4.0, y: 8.0 });
+    retheme(&mut app, ToastKind::INFO, |look| {
+        look.with_life(Some(Duration::from_secs(10)))
+            .with_countdown(RUN)
+    });
+    let stack = app
+        .world_mut()
+        .spawn((
+            ToastStack::new(3),
+            bevy_ui::Node {
+                position_type: bevy_ui::PositionType::Absolute,
+                right: bevy_ui::Val::Px(4.0),
+                bottom: bevy_ui::Val::Px(8.0),
+                ..bevy_ui::Node::default()
+            },
+        ))
+        .id();
+    let said = app
+        .world_mut()
+        .spawn((
+            toast(ToastKind::INFO, "abcdefgh"),
+            bevy_ui::Node {
+                border: bevy_ui::UiRect::axes(bevy_ui::Val::Px(4.0), bevy_ui::Val::Px(8.0)),
+                padding: bevy_ui::UiRect::horizontal(bevy_ui::Val::Px(4.0)),
+                ..bevy_ui::Node::default()
+            },
+            ChildOf(stack),
+        ))
+        .id();
+    seconds(&mut app, 5);
+
+    assert_eq!(
+        run_cells(&app, said, RUN_CELL),
+        5,
+        "{}",
+        composed_frame(&app)
+    );
+    insta::assert_snapshot!(plurimus::testing::composed_styled_frame(&app));
+}
+
 /// A modal over `area`.
 fn modal(app: &mut App, area: Rect) -> Entity {
     app.world_mut()
@@ -755,6 +801,25 @@ fn a_focused_field_keeps_an_action_s_key() {
     press_key(&mut app, character('r'));
 
     assert_eq!(activations(&app), []);
+}
+
+/// A disabled action takes no key, as it takes no click: the key goes on
+/// to the next toast down that offers it.
+#[test]
+fn a_disabled_action_passes_its_key_to_an_older_toast() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let (_, older) = offering(&mut app, stack, "first");
+    app.update();
+    let (_, newer) = offering(&mut app, stack, "second");
+    app.world_mut()
+        .entity_mut(newer)
+        .insert(plurimus::ui::InteractionDisabled);
+    app.update();
+
+    press_key(&mut app, character('r'));
+
+    assert_eq!(activations(&app), vec![older]);
 }
 
 #[test]

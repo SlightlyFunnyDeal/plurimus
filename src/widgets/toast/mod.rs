@@ -8,11 +8,6 @@
 //! [`ToastDismissed`] first. What a toast says, and where its messages come
 //! from, are the app's.
 //!
-//! The required nodes are sized for the default [`CellSize`](crate::terminal::CellSize)
-//! of one pixel per cell: an app that sets another, or a window skin, gives
-//! the stack and its toasts a `Node` of its own. Toasts draw through
-//! [`NodePlugin`](crate::ui::node::NodePlugin).
-//!
 //! A timed toast shows the share of its life left along its bottom border,
 //! in its look's [`countdown`](ToastLook::countdown) colour: a run that
 //! shortens a cell at a time in a terminal, and a line that shortens in a
@@ -99,11 +94,19 @@ impl Toast {
 /// The node toasts stack in. It holds at most its cap, and despawns the
 /// oldest toast first, oldest meaning first inserted.
 ///
-/// Its default `Node` stands one cell in from the bottom-right corner of
+/// Its default `Node` stands one pixel in from the bottom-right corner of
 /// its camera's viewport, stacking toasts upward and aligning them right.
 /// An app places the stack anywhere by giving it a `Node` of its own: a
 /// corner of its choosing, or newest first through
 /// [`FlexDirection::ColumnReverse`].
+///
+/// The default nodes of the stack and its toasts are sized for the default
+/// [`CellSize`](crate::terminal::CellSize) of one pixel per cell, so the
+/// pixel is a cell. An app that sets another, or a window skin, gives the
+/// stack and its toasts a `Node` of its own; the countdown follows whatever
+/// border it is given. Toasts draw through
+/// [`NodePlugin`](crate::ui::node::NodePlugin): an app without it shows
+/// none.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 #[require(Node = stack_node(), GlobalZIndex = GlobalZIndex(i32::MAX), Pickable = Pickable::IGNORE)]
 pub struct ToastStack {
@@ -127,7 +130,7 @@ impl Default for ToastStack {
 
 /// Sent to a toast just before plurimus despawns it. A toast the app
 /// despawns itself sends nothing.
-#[derive(EntityEvent, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(EntityEvent, Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ToastDismissed {
     /// The toast leaving.
