@@ -12,7 +12,7 @@ use bevy_ui::{BackgroundColor, BorderColor};
 use super::countdown::ToastCountdown;
 use super::keys::ToastKey;
 use super::{Toast, ToastText};
-use crate::ui::style::StylistDisabled;
+use crate::ui::style::Stylable;
 
 /// What a toast is about. Plurimus ships four kinds; an app names its own
 /// with [`ToastKind::new`] and gives it a [`ToastLook`] in [`ToastTheme`].
@@ -186,7 +186,7 @@ type Action = (With<ToastKey>, Without<Toast>, Without<ToastText>);
 
 pub(super) fn style_toasts(
     theme: Res<ToastTheme>,
-    mut toasts: Query<Styled, (With<Toast>, Without<StylistDisabled>)>,
+    mut toasts: Query<Styled, Stylable<Toast>>,
     mut texts: Query<&mut TextColor, With<ToastText>>,
     mut countdowns: Query<&mut BorderColor, (With<ToastCountdown>, Without<Toast>)>,
     mut actions: Query<(&mut BackgroundColor, &mut TextColor), Action>,

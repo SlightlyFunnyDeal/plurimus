@@ -1,5 +1,6 @@
 //! The run along a timed toast's bottom border that shows its time left.
 
+use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::hierarchy::{ChildOf, Children};
 use bevy_ecs::prelude::{Changed, Commands, Component, Entity, Query, Res, With};
 use bevy_time::{Real, Time};
@@ -52,11 +53,11 @@ pub(super) fn sync_countdowns(
 /// changes, so a frame where no cell does lays nothing out again.
 pub(super) fn tick_countdowns(
     time: Res<Time<Real>>,
-    cell: Option<Res<CellSize>>,
+    cell: Res<CellSize>,
     toasts: Query<(&Toast, &ComputedNode)>,
     mut countdowns: Query<(&ChildOf, &mut Node), With<ToastCountdown>>,
 ) {
-    let cell = cell.map_or(1.0, |cell| cell.x).max(f32::EPSILON);
+    let cell = cell.x.max(f32::EPSILON);
     let now = time.elapsed();
     for (parent, mut node) in &mut countdowns {
         let Ok((toast, computed)) = toasts.get(parent.parent()) else {
@@ -66,9 +67,8 @@ pub(super) fn tick_countdowns(
             continue;
         };
         let scale = computed.inverse_scale_factor();
-        let border = computed.border();
-        let inner = (computed.size().x - border.min_inset.x - border.max_inset.x) * scale;
-        let edge = border.max_inset.y * scale;
+        let inner = computed.padding_box().width() * scale;
+        let edge = computed.border().max_inset.y * scale;
         let life = deadline.saturating_sub(toast.started).as_secs_f32();
         let left = deadline.saturating_sub(now).as_secs_f32();
         // Multiplied before dividing, so a share that falls on a cell's edge
@@ -87,8 +87,6 @@ pub(super) fn tick_countdowns(
             border: UiRect::bottom(Val::Px(edge)),
             ..Node::default()
         };
-        if *node != wanted {
-            *node = wanted;
-        }
+        node.set_if_neq(wanted);
     }
 }

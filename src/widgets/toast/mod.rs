@@ -76,19 +76,19 @@ impl Toast {
     /// A toast that lives `life`, whatever its kind's look says.
     #[must_use]
     pub const fn lasting(life: Duration) -> Self {
-        Self {
-            life: Life::Lasting(life),
-            started: Duration::ZERO,
-            deadline: None,
-            told: 0,
-        }
+        Self::living(Life::Lasting(life))
     }
 
     /// A toast that stays until it is dismissed or despawned.
     #[must_use]
     pub const fn sticky() -> Self {
+        Self::living(Life::Sticky)
+    }
+
+    // Timing is filled in when the toast is inserted.
+    const fn living(life: Life) -> Self {
         Self {
-            life: Life::Sticky,
+            life,
             started: Duration::ZERO,
             deadline: None,
             told: 0,

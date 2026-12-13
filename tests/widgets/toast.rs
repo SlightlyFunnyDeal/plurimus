@@ -38,17 +38,42 @@ use plurimus::widgets::{
 #[derive(Resource, Default)]
 struct Dismissals(Vec<(Entity, ToastDismissCause)>);
 
+#[derive(Resource, Default)]
+struct ModalDismissals(Vec<DismissCause>);
+
+#[derive(Resource, Default)]
+struct Clicks(Vec<Entity>);
+
+#[derive(Resource, Default)]
+struct Activations(Vec<Entity>);
+
+/// A 40x12 terminal whose clock steps a second a frame, logging toast and
+/// modal dismissals and activations. A dismissed modal closes.
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins(TerminalPlugins);
     app.insert_resource(TerminalSize::new(40, 12));
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
     app.init_resource::<Dismissals>();
+    app.init_resource::<ModalDismissals>();
+    app.init_resource::<Clicks>();
+    app.init_resource::<Activations>();
     app.add_observer(
         |dismissed: On<ToastDismissed>, mut log: ResMut<Dismissals>| {
             log.0.push((dismissed.entity, dismissed.cause));
         },
     );
+    app.add_observer(
+        |dismiss: On<ModalDismiss>,
+         mut log: ResMut<ModalDismissals>,
+         mut commands: bevy_ecs::prelude::Commands| {
+            log.0.push(dismiss.cause);
+            commands.entity(dismiss.entity).remove::<ModalOpen>();
+        },
+    );
+    app.add_observer(|activate: On<Activate>, mut log: ResMut<Activations>| {
+        log.0.push(activate.entity);
+    });
     app.world_mut().spawn(TerminalCamera::default());
     app.update();
     app
@@ -291,9 +316,9 @@ fn a_theme_changed_under_a_standing_toast_restyles_it() {
     let failed = say(&mut app, stack, ToastKind::ERROR, "failed");
     app.update();
 
-    let look = ToastLook::new(Color::BLACK, Color::WHITE, Color::srgb(1.0, 0.0, 0.0));
-    let theme = app.world().resource::<ToastTheme>().clone();
-    app.insert_resource(theme.with(ToastKind::ERROR, look));
+    retheme(&mut app, ToastKind::ERROR, |_| {
+        ToastLook::new(Color::BLACK, Color::WHITE, Color::srgb(1.0, 0.0, 0.0))
+    });
     app.update();
 
     assert_eq!(border(&app, failed), BorderColor::all(Color::WHITE));
@@ -343,20 +368,17 @@ fn a_toast_opted_out_of_the_stylist_keeps_the_app_s_colours() {
     assert_eq!(border(&app, own), BorderColor::all(Color::BLACK));
 }
 
-#[derive(Resource)]
-struct Pending(Option<Entity>);
-
 /// An app spawns toasts from its own systems; the first frame one is
 /// drawn in already wears its look.
 #[test]
 fn a_toast_spawned_in_update_is_styled_in_its_first_frame() {
     let mut app = app();
     let stack = stack(&mut app, 3);
-    app.insert_resource(Pending(Some(stack)));
+    let mut pending = Some(stack);
     app.add_systems(
         bevy_app::Update,
-        |mut pending: ResMut<Pending>, mut commands: bevy_ecs::prelude::Commands| {
-            if let Some(stack) = pending.0.take() {
+        move |mut commands: bevy_ecs::prelude::Commands| {
+            if let Some(stack) = pending.take() {
                 commands.spawn((toast(ToastKind::ERROR, "failed"), ChildOf(stack)));
             }
         },
@@ -378,32 +400,34 @@ fn a_toast_spawned_in_update_is_styled_in_its_first_frame() {
 
 const RUN: Color = Color::srgb(1.0, 0.0, 1.0);
 
-/// News living `life` whose countdown is drawn in [`RUN`]. Its eight
-/// cells of message and a cell of padding each side leave ten between the
-/// corners.
-fn timed(app: &mut App, life: u64) -> (Entity, Entity) {
-    timed_saying(app, life, "abcdefgh")
-}
+const RUN_CELL: CellColor = CellColor::Rgb(0xff, 0x00, 0xff);
 
-fn timed_saying(app: &mut App, life: u64, message: &str) -> (Entity, Entity) {
+/// Replaces `kind`'s look in the theme with `look` of it.
+fn retheme(app: &mut App, kind: ToastKind, look: impl FnOnce(ToastLook) -> ToastLook) {
     let theme = app.world().resource::<ToastTheme>().clone();
-    let look = theme
-        .look(ToastKind::INFO)
-        .with_life(Some(Duration::from_secs(life)))
-        .with_countdown(RUN);
-    app.insert_resource(theme.with(ToastKind::INFO, look));
-    let stack = stack(app, 3);
-    let toast = say(app, stack, ToastKind::INFO, message);
-    (stack, toast)
+    let look = look(*theme.look(kind));
+    app.insert_resource(theme.with(kind, look));
 }
 
-/// How many cells of the toast's bottom border are drawn in [`RUN`].
-fn run_cells(app: &App, toast: Entity) -> usize {
+/// News saying `message` and living `life`, whose countdown is drawn in
+/// [`RUN`]. Eight cells of message and a cell of padding each side leave
+/// ten between the corners.
+fn timed(app: &mut App, life: u64, message: &str) -> Entity {
+    retheme(app, ToastKind::INFO, |look| {
+        look.with_life(Some(Duration::from_secs(life)))
+            .with_countdown(RUN)
+    });
+    let stack = stack(app, 3);
+    say(app, stack, ToastKind::INFO, message)
+}
+
+/// How many cells of the toast's bottom border are drawn in `colour`.
+fn run_cells(app: &App, toast: Entity, colour: CellColor) -> usize {
     let rect = app.world().get::<ComputedNodeRect>(toast).unwrap().rect;
     let buffer = composed_buffer(app);
     let bottom = rect.y + rect.height - 1;
     (rect.x..rect.x + rect.width)
-        .filter(|&x| buffer[(x, bottom)].fg == CellColor::Rgb(0xff, 0x00, 0xff))
+        .filter(|&x| buffer[(x, bottom)].fg == colour)
         .count()
 }
 
@@ -418,22 +442,42 @@ fn countdown_of(app: &App, toast: Entity) -> Option<Entity> {
 #[test]
 fn a_timed_toast_s_bottom_edge_shortens_with_its_life() {
     let mut app = app();
-    let (_, toast) = timed(&mut app, 10);
+    let toast = timed(&mut app, 10, "abcdefgh");
 
     seconds(&mut app, 2);
-    assert_eq!(run_cells(&app, toast), 8, "{}", composed_frame(&app));
+    assert_eq!(
+        run_cells(&app, toast, RUN_CELL),
+        8,
+        "{}",
+        composed_frame(&app)
+    );
     seconds(&mut app, 1);
-    assert_eq!(run_cells(&app, toast), 7, "{}", composed_frame(&app));
+    assert_eq!(
+        run_cells(&app, toast, RUN_CELL),
+        7,
+        "{}",
+        composed_frame(&app)
+    );
     seconds(&mut app, 2);
-    assert_eq!(run_cells(&app, toast), 5, "{}", composed_frame(&app));
+    assert_eq!(
+        run_cells(&app, toast, RUN_CELL),
+        5,
+        "{}",
+        composed_frame(&app)
+    );
     seconds(&mut app, 4);
-    assert_eq!(run_cells(&app, toast), 1, "{}", composed_frame(&app));
+    assert_eq!(
+        run_cells(&app, toast, RUN_CELL),
+        1,
+        "{}",
+        composed_frame(&app)
+    );
 }
 
 #[test]
 fn a_countdown_halfway_through_is_drawn_over_the_border() {
     let mut app = app();
-    timed(&mut app, 10);
+    timed(&mut app, 10, "abcdefgh");
     seconds(&mut app, 5);
 
     insta::assert_snapshot!(plurimus::testing::composed_styled_frame(&app));
@@ -444,7 +488,7 @@ fn a_countdown_halfway_through_is_drawn_over_the_border() {
 #[test]
 fn a_countdown_is_written_only_when_a_cell_changes() {
     let mut app = app();
-    let (_, toast) = timed(&mut app, 100);
+    let toast = timed(&mut app, 100, "abcdefgh");
     seconds(&mut app, 3);
     let countdown = countdown_of(&app, toast).unwrap();
     let written = |app: &App| {
@@ -458,11 +502,11 @@ fn a_countdown_is_written_only_when_a_cell_changes() {
     let before = written(&app);
     seconds(&mut app, 1);
     assert_eq!(written(&app), before, "97% and 96% are both nine cells");
-    assert_eq!(run_cells(&app, toast), 9);
+    assert_eq!(run_cells(&app, toast, RUN_CELL), 9);
 
     seconds(&mut app, 7);
     assert_ne!(written(&app), before, "89% is eight cells");
-    assert_eq!(run_cells(&app, toast), 8);
+    assert_eq!(run_cells(&app, toast, RUN_CELL), 8);
 }
 
 #[test]
@@ -487,19 +531,23 @@ fn a_sticky_toast_has_no_countdown_until_it_is_timed() {
 #[test]
 fn a_countdown_coloured_none_draws_nothing() {
     let mut app = app();
-    let theme = app.world().resource::<ToastTheme>().clone();
-    let look = theme.look(ToastKind::INFO).with_countdown(Color::NONE);
-    app.insert_resource(theme.with(ToastKind::INFO, look));
+    retheme(&mut app, ToastKind::INFO, |look| {
+        look.with_countdown(Color::NONE)
+    });
     let stack = stack(&mut app, 3);
     let said = say(&mut app, stack, ToastKind::INFO, "abcdefgh");
     seconds(&mut app, 2);
 
-    let rect = app.world().get::<ComputedNodeRect>(said).unwrap().rect;
-    let buffer = composed_buffer(&app);
-    let bottom = rect.y + rect.height - 1;
+    let width = app
+        .world()
+        .get::<ComputedNodeRect>(said)
+        .unwrap()
+        .rect
+        .width;
     let border = CellColor::Rgb(0x5f, 0x8f, 0xd7);
-    assert!(
-        (rect.x..rect.x + rect.width).all(|x| buffer[(x, bottom)].fg == border),
+    assert_eq!(
+        run_cells(&app, said, border),
+        usize::from(width),
         "{}",
         composed_frame(&app)
     );
@@ -510,29 +558,19 @@ fn a_countdown_coloured_none_draws_nothing() {
 #[test]
 fn a_countdown_on_a_cell_s_edge_is_not_a_cell_short() {
     let mut app = app();
-    let (_, toast) = timed_saying(&mut app, 23, &"a".repeat(21));
+    let toast = timed(&mut app, 23, &"a".repeat(21));
     seconds(&mut app, 16);
 
-    assert_eq!(run_cells(&app, toast), 7, "{}", composed_frame(&app));
+    assert_eq!(
+        run_cells(&app, toast, RUN_CELL),
+        7,
+        "{}",
+        composed_frame(&app)
+    );
 }
 
-#[derive(Resource, Default)]
-struct ModalDismissals(Vec<DismissCause>);
-
-#[derive(Resource, Default)]
-struct Clicks(Vec<Entity>);
-
-/// A modal over `area`, recording what dismisses it and closing on it.
+/// A modal over `area`.
 fn modal(app: &mut App, area: Rect) -> Entity {
-    app.init_resource::<ModalDismissals>();
-    app.add_observer(
-        |dismiss: On<ModalDismiss>,
-         mut log: ResMut<ModalDismissals>,
-         mut commands: bevy_ecs::prelude::Commands| {
-            log.0.push(dismiss.cause);
-            commands.entity(dismiss.entity).remove::<ModalOpen>();
-        },
-    );
     app.world_mut()
         .spawn((
             UiWidget::new(Paragraph::new("modal")),
@@ -544,30 +582,36 @@ fn modal(app: &mut App, area: Rect) -> Entity {
 
 /// A full-terminal node beneath everything, recording the clicks it gets.
 fn ground(app: &mut App) -> Entity {
-    app.init_resource::<Clicks>();
     app.world_mut()
-        .spawn(bevy_ui::Node {
-            width: bevy_ui::Val::Percent(100.0),
-            height: bevy_ui::Val::Percent(100.0),
-            ..bevy_ui::Node::default()
-        })
+        .spawn(full())
         .observe(|click: On<PointerClick>, mut log: ResMut<Clicks>| {
             log.0.push(click.entity);
         })
         .id()
 }
 
-/// A cell inside `toast`'s message.
-fn inside(app: &App, toast: Entity) -> (u16, u16) {
-    let content = app.world().get::<ComputedNodeRect>(toast).unwrap().content;
+/// A node filling the terminal.
+fn full() -> bevy_ui::Node {
+    bevy_ui::Node {
+        width: bevy_ui::Val::Percent(100.0),
+        height: bevy_ui::Val::Percent(100.0),
+        ..bevy_ui::Node::default()
+    }
+}
+
+/// The first cell of `node`'s content.
+fn inside(app: &App, node: Entity) -> (u16, u16) {
+    let content = app.world().get::<ComputedNodeRect>(node).unwrap().content;
     (content.x, content.y)
 }
 
+fn click_inside(app: &mut App, node: Entity) {
+    let (x, y) = inside(app, node);
+    click(app, x, y);
+}
+
 fn modal_dismissals(app: &App) -> Vec<DismissCause> {
-    app.world()
-        .get_resource::<ModalDismissals>()
-        .map(|log| log.0.clone())
-        .unwrap_or_default()
+    app.world().resource::<ModalDismissals>().0.clone()
 }
 
 #[test]
@@ -577,8 +621,7 @@ fn a_click_dismisses_a_toast() {
     let said = say(&mut app, stack, ToastKind::ERROR, "failed");
     seconds(&mut app, 2);
 
-    let (x, y) = inside(&app, said);
-    click(&mut app, x, y);
+    click_inside(&mut app, said);
 
     assert!(app.world().get_entity(said).is_err());
     assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
@@ -593,8 +636,7 @@ fn a_toast_that_ignores_the_pointer_lets_a_click_through() {
     app.world_mut().entity_mut(said).insert(Pickable::IGNORE);
     seconds(&mut app, 2);
 
-    let (x, y) = inside(&app, said);
-    click(&mut app, x, y);
+    click_inside(&mut app, said);
 
     assert!(app.world().get_entity(said).is_ok());
     assert_eq!(app.world().resource::<Clicks>().0, vec![ground]);
@@ -609,8 +651,7 @@ fn a_click_reaches_a_toast_beside_an_open_modal_and_leaves_it_open() {
     let said = say(&mut app, stack, ToastKind::ERROR, "failed");
     seconds(&mut app, 2);
 
-    let (x, y) = inside(&app, said);
-    click(&mut app, x, y);
+    click_inside(&mut app, said);
 
     assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
     assert!(app.world().entity(modal).contains::<ModalOpen>());
@@ -626,8 +667,7 @@ fn a_click_reaches_a_toast_over_an_open_modal_and_leaves_it_open() {
     let said = say(&mut app, stack, ToastKind::ERROR, "failed");
     seconds(&mut app, 2);
 
-    let (x, y) = inside(&app, said);
-    click(&mut app, x, y);
+    click_inside(&mut app, said);
 
     assert_eq!(dismissals(&app), vec![(said, ToastDismissCause::Clicked)]);
     assert!(app.world().entity(modal).contains::<ModalOpen>());
@@ -643,8 +683,7 @@ fn under_an_open_modal_a_toast_that_ignores_the_pointer_gives_way_to_the_barrier
     app.world_mut().entity_mut(said).insert(Pickable::IGNORE);
     seconds(&mut app, 2);
 
-    let (x, y) = inside(&app, said);
-    click(&mut app, x, y);
+    click_inside(&mut app, said);
 
     assert!(app.world().get_entity(said).is_ok());
     assert!(!app.world().entity(modal).contains::<ModalOpen>());
@@ -668,17 +707,8 @@ fn a_wheel_tick_over_a_toast_leaves_an_open_modal_open() {
     assert!(app.world().get_entity(said).is_ok());
 }
 
-#[derive(Resource, Default)]
-struct Activations(Vec<Entity>);
-
 /// A sticky toast saying `message` with a `retry` action on `r`.
 fn offering(app: &mut App, stack: Entity, message: &str) -> (Entity, Entity) {
-    if !app.world().contains_resource::<Activations>() {
-        app.init_resource::<Activations>();
-        app.add_observer(|activate: On<Activate>, mut log: ResMut<Activations>| {
-            log.0.push(activate.entity);
-        });
-    }
     let toast = say(app, stack, ToastKind::ERROR, message);
     let action = app
         .world_mut()
@@ -734,8 +764,7 @@ fn a_click_on_an_action_activates_it_and_leaves_the_toast() {
     let (toast, action) = offering(&mut app, stack, "failed");
     seconds(&mut app, 2);
 
-    let content = app.world().get::<ComputedNodeRect>(action).unwrap().content;
-    click(&mut app, content.x, content.y);
+    click_inside(&mut app, action);
 
     assert_eq!(activations(&app), vec![action]);
     assert!(app.world().get_entity(toast).is_ok());
@@ -749,8 +778,7 @@ fn an_action_is_drawn_as_a_chip_in_its_toast_s_colours() {
     let (_, action) = offering(&mut app, stack, "failed");
     seconds(&mut app, 2);
 
-    let content = app.world().get::<ComputedNodeRect>(action).unwrap().content;
-    let cell = &composed_buffer(&app)[(content.x, content.y)];
+    let cell = &composed_buffer(&app)[inside(&app, action)];
     assert_eq!(cell.symbol(), "r", "{}", composed_frame(&app));
     assert_eq!(
         (cell.fg, cell.bg),
@@ -766,14 +794,7 @@ fn tab_never_lands_on_an_action() {
     let mut app = app();
     let group = app
         .world_mut()
-        .spawn((
-            bevy_input_focus::tab_navigation::TabGroup::new(0),
-            bevy_ui::Node {
-                width: bevy_ui::Val::Percent(100.0),
-                height: bevy_ui::Val::Percent(100.0),
-                ..bevy_ui::Node::default()
-            },
-        ))
+        .spawn((bevy_input_focus::tab_navigation::TabGroup::new(0), full()))
         .id();
     let stack = stack(&mut app, 3);
     app.world_mut().entity_mut(stack).insert(ChildOf(group));

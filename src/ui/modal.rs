@@ -79,7 +79,14 @@ pub enum DismissCause {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub(crate) struct ModalExempt;
 
-type Exempt = (Entity, &'static ComputedNodeRect, Option<&'static Pickable>);
+type Exempt = (&'static ComputedNodeRect, Option<&'static Pickable>);
+
+/// Whether an exempt node is under `position` and takes the pointer.
+fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable>)) -> bool {
+    move |(rect, pickable)| {
+        rect.visible.contains(position) && pickable.is_none_or(|pick| pick.is_hoverable)
+    }
+}
 
 /// The open-modal state the picking backend and the wheel router consult.
 #[derive(SystemParam)]
@@ -96,13 +103,13 @@ impl ModalGuard<'_, '_> {
     /// inside its parent, and needs no ordering among open modals.
     pub(crate) fn admits(&self, position: Position, entity: Entity) -> bool {
         if self.is_open() && self.exempts(position) {
-            return iter::once(entity)
-                .chain(self.parents.iter_ancestors(entity))
-                .any(|ancestor| self.exempt_at(position, ancestor));
+            return self
+                .lineage(entity)
+                .any(|ancestor| self.exempt.get(ancestor).is_ok_and(exempt_at(position)));
         }
         !self.confines(position)
-            || iter::once(entity)
-                .chain(self.parents.iter_ancestors(entity))
+            || self
+                .lineage(entity)
                 .any(|ancestor| self.contains(position, ancestor))
     }
 
@@ -142,15 +149,11 @@ impl ModalGuard<'_, '_> {
     // A toast the pointer passes through stands under the barrier like
     // anything else.
     fn exempts(&self, position: Position) -> bool {
-        self.exempt
-            .iter()
-            .any(|(entity, ..)| self.exempt_at(position, entity))
+        self.exempt.iter().any(exempt_at(position))
     }
 
-    fn exempt_at(&self, position: Position, entity: Entity) -> bool {
-        self.exempt.get(entity).is_ok_and(|(_, rect, pickable)| {
-            rect.visible.contains(position) && pickable.is_none_or(|pick| pick.is_hoverable)
-        })
+    fn lineage(&self, entity: Entity) -> impl Iterator<Item = Entity> {
+        iter::once(entity).chain(self.parents.iter_ancestors(entity))
     }
 
     fn confines(&self, position: Position) -> bool {
