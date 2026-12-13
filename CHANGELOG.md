@@ -6,6 +6,30 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Toasts in `widgets`: short messages stacked in a corner that never take
+  focus. `toast(kind, message)` builds one as a `bevy_ui` node tree, so it
+  draws the same in a terminal and in a window. Spawned as children of a
+  `ToastStack`, toasts are capped at the stack's maximum, the oldest
+  leaving first.
+- A toast leaves when its life runs out: its kind's by default, or its own
+  through `Toast::lasting` and `Toast::sticky`. A timed toast shows the time
+  it has left as a run along its bottom border.
+- `ToastKind` is an open set with info, success, warning and error built
+  in. `ToastTheme` gives each kind a `ToastLook`: its colours, its
+  countdown's colour and its life. Info and success last 4 seconds, a
+  warning 8, and an error stays until it is dismissed.
+- A click dismisses a toast, and a `ToastKeys` press (Escape by default)
+  that no focused widget took dismisses the newest. A toast that expires,
+  is evicted or is dismissed sends `ToastDismissed` with its
+  `ToastDismissCause` first.
+- `toast_action(label, key)` puts a button on a toast that sends `Activate`
+  when clicked, or when its key is pressed while its toast is the newest
+  offering it. Actions never take focus.
+- A toast stays clickable while a modal is open, and clicking it leaves the
+  modal open.
+
 ## [1.0.0] - 2026-12-07
 
 Initial release.
