@@ -4,14 +4,22 @@
 use core::time::Duration;
 
 use bevy_app::App;
+use bevy_color::Color;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::prelude::{ChildOf, On, ResMut, Resource};
+use bevy_text::TextColor;
 use bevy_time::TimeUpdateStrategy;
+use bevy_ui::{BackgroundColor, BorderColor};
 use plurimus::TerminalPlugins;
+use plurimus::ratatui_core::style::Color as CellColor;
 use plurimus::render::TerminalCamera;
 use plurimus::terminal::TerminalSize;
-use plurimus::testing::composed_frame;
-use plurimus::widgets::{Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastStack, toast};
+use plurimus::testing::{composed_buffer, composed_frame};
+use plurimus::ui::node::ComputedNodeRect;
+use plurimus::ui::style::StylistDisabled;
+use plurimus::widgets::{
+    Toast, ToastDismissCause, ToastDismissed, ToastKind, ToastLook, ToastStack, ToastTheme, toast,
+};
 
 #[derive(Resource, Default)]
 struct Dismissals(Vec<(Entity, ToastDismissCause)>);
@@ -208,4 +216,148 @@ fn a_stack_draws_boxed_toasts_in_its_corner() {
     app.update();
 
     insta::assert_snapshot!(composed_frame(&app));
+}
+
+fn message_color(app: &App, toast: Entity) -> TextColor {
+    let children = app
+        .world()
+        .get::<bevy_ecs::hierarchy::Children>(toast)
+        .unwrap();
+    *app.world().get::<TextColor>(children[0]).unwrap()
+}
+
+fn border(app: &App, toast: Entity) -> BorderColor {
+    *app.world().get::<BorderColor>(toast).unwrap()
+}
+
+/// The colours the cells of a toast's top-left corner and first message
+/// cell were drawn in.
+fn drawn(app: &App, toast: Entity) -> (CellColor, CellColor, CellColor) {
+    let rect = app.world().get::<ComputedNodeRect>(toast).unwrap();
+    let buffer = composed_buffer(app);
+    let corner = &buffer[(rect.rect.x, rect.rect.y)];
+    let message = &buffer[(rect.content.x, rect.content.y)];
+    (corner.fg, corner.bg, message.fg)
+}
+
+#[test]
+fn each_kind_is_drawn_in_its_look() {
+    let mut app = app();
+    let stack = stack(&mut app, 4);
+    let kinds = [
+        (ToastKind::INFO, (0x5f, 0x8f, 0xd7)),
+        (ToastKind::SUCCESS, (0x5f, 0xaf, 0x6f)),
+        (ToastKind::WARNING, (0xd7, 0xaf, 0x5f)),
+        (ToastKind::ERROR, (0xd7, 0x5f, 0x5f)),
+    ];
+    let toasts: Vec<Entity> = kinds
+        .iter()
+        .map(|&(kind, _)| say(&mut app, stack, kind, "said"))
+        .collect();
+    app.update();
+
+    for (toast, (_, (red, green, blue))) in toasts.into_iter().zip(kinds) {
+        assert_eq!(
+            drawn(&app, toast),
+            (
+                CellColor::Rgb(red, green, blue),
+                CellColor::Rgb(0x1c, 0x1c, 0x24),
+                CellColor::Rgb(0xe4, 0xe4, 0xe8),
+            ),
+            "{}",
+            composed_frame(&app)
+        );
+    }
+}
+
+#[test]
+fn a_theme_changed_under_a_standing_toast_restyles_it() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let failed = say(&mut app, stack, ToastKind::ERROR, "failed");
+    app.update();
+
+    let look = ToastLook::new(Color::BLACK, Color::WHITE, Color::srgb(1.0, 0.0, 0.0));
+    let theme = app.world().resource::<ToastTheme>().clone();
+    app.insert_resource(theme.with(ToastKind::ERROR, look));
+    app.update();
+
+    assert_eq!(border(&app, failed), BorderColor::all(Color::WHITE));
+    assert_eq!(
+        message_color(&app, failed),
+        TextColor(Color::srgb(1.0, 0.0, 0.0))
+    );
+}
+
+#[test]
+fn a_kind_changed_on_a_standing_toast_restyles_it() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let said = say(&mut app, stack, ToastKind::ERROR, "said");
+    app.update();
+
+    app.world_mut().entity_mut(said).insert(ToastKind::SUCCESS);
+    app.update();
+
+    let success = *app
+        .world()
+        .resource::<ToastTheme>()
+        .look(ToastKind::SUCCESS);
+    assert_eq!(border(&app, said), BorderColor::all(success.border));
+}
+
+#[test]
+fn a_toast_opted_out_of_the_stylist_keeps_the_app_s_colours() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    let own = app
+        .world_mut()
+        .spawn((
+            toast(ToastKind::ERROR, "own"),
+            StylistDisabled,
+            BackgroundColor(Color::WHITE),
+            BorderColor::all(Color::BLACK),
+            ChildOf(stack),
+        ))
+        .id();
+    app.update();
+
+    assert_eq!(
+        *app.world().get::<BackgroundColor>(own).unwrap(),
+        BackgroundColor(Color::WHITE)
+    );
+    assert_eq!(border(&app, own), BorderColor::all(Color::BLACK));
+}
+
+#[derive(Resource)]
+struct Pending(Option<Entity>);
+
+/// An app spawns toasts from its own systems; the first frame one is
+/// drawn in already wears its look.
+#[test]
+fn a_toast_spawned_in_update_is_styled_in_its_first_frame() {
+    let mut app = app();
+    let stack = stack(&mut app, 3);
+    app.insert_resource(Pending(Some(stack)));
+    app.add_systems(
+        bevy_app::Update,
+        |mut pending: ResMut<Pending>, mut commands: bevy_ecs::prelude::Commands| {
+            if let Some(stack) = pending.0.take() {
+                commands.spawn((toast(ToastKind::ERROR, "failed"), ChildOf(stack)));
+            }
+        },
+    );
+    app.update();
+
+    let failed = app
+        .world_mut()
+        .query_filtered::<Entity, bevy_ecs::prelude::With<Toast>>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(
+        drawn(&app, failed).0,
+        CellColor::Rgb(0xd7, 0x5f, 0x5f),
+        "{}",
+        composed_frame(&app)
+    );
 }

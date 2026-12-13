@@ -6,9 +6,10 @@ expression: composed_frame(&app)
                                         
                                         
                                         
-                                        
-               the day would not        
-               parse                    
-                                        
-                                        
-                                saved
+             ┌────────────────────────┐ 
+             │ the day would not      │ 
+             │ parse                  │ 
+             └────────────────────────┘ 
+                              ┌───────┐ 
+                              │ saved │ 
+                              └───────┘

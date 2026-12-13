@@ -3,7 +3,14 @@
 use core::time::Duration;
 
 use bevy_color::Color;
-use bevy_ecs::prelude::{Component, Resource};
+use bevy_ecs::change_detection::{DetectChanges, DetectChangesMut};
+use bevy_ecs::hierarchy::Children;
+use bevy_ecs::prelude::{Component, Query, Ref, Res, Resource, With, Without};
+use bevy_text::TextColor;
+use bevy_ui::{BackgroundColor, BorderColor};
+
+use super::{Toast, ToastText};
+use crate::ui::style::StylistDisabled;
 
 /// What a toast is about. Plurimus ships four kinds; an app names its own
 /// with [`ToastKind::new`] and gives it a [`ToastLook`] in [`ToastTheme`].
@@ -102,6 +109,12 @@ const INFO_LOOK: ToastLook = ToastLook::new(GROUND, Color::srgb_u8(0x5f, 0x8f, 0
 /// The look of every [`ToastKind`]. A kind the theme does not name looks
 /// like [`ToastKind::INFO`].
 ///
+/// A toast's ground, border and message take their colours from here when
+/// it is spawned, when its kind changes, and when the theme changes; a
+/// toast carrying [`StylistDisabled`] keeps the colours the app gives it.
+/// Its life is fixed when it is inserted, so a theme changed later leaves
+/// standing toasts' lives alone.
+///
 /// The default gives the four stock kinds their lives - info and success
 /// 4 s, warning 8 s, error until dismissed - and fixed RGB colours on a dark
 /// ground, the same in a terminal and a window.
@@ -156,5 +169,32 @@ impl ToastTheme {
         named(kind)
             .or_else(|| named(ToastKind::INFO))
             .unwrap_or(&INFO_LOOK)
+    }
+}
+
+type Styled<'w> = (
+    Ref<'w, ToastKind>,
+    &'w mut BackgroundColor,
+    &'w mut BorderColor,
+    Option<&'w Children>,
+);
+
+pub(super) fn style_toasts(
+    theme: Res<ToastTheme>,
+    mut toasts: Query<Styled, (With<Toast>, Without<StylistDisabled>)>,
+    mut texts: Query<&mut TextColor, With<ToastText>>,
+) {
+    for (kind, mut background, mut border, children) in &mut toasts {
+        if !theme.is_changed() && !kind.is_changed() {
+            continue;
+        }
+        let look = theme.look(*kind);
+        background.set_if_neq(BackgroundColor(look.background));
+        border.set_if_neq(BorderColor::all(look.border));
+        for &child in children.into_iter().flatten() {
+            if let Ok(mut text) = texts.get_mut(child) {
+                text.set_if_neq(TextColor(look.text));
+            }
+        }
     }
 }

@@ -147,7 +147,7 @@ pub fn toast(kind: ToastKind, message: impl Into<String>) -> impl Bundle {
     (
         Toast::default(),
         kind,
-        bevy_ecs::children![Text::new(message)],
+        bevy_ecs::children![(Text::new(message), ToastText)],
     )
 }
 
@@ -171,14 +171,20 @@ fn stack_node() -> Node {
     }
 }
 
+/// The message [`toast`] spawns, which the stylist colours.
+#[derive(Component, Debug, Clone, Copy)]
+struct ToastText;
+
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<ToastTheme>();
     app.add_observer(start_toast);
     // Before layout, so a toast is gone in the frame it leaves; the cap
-    // counts after expiry has despawned, so no toast leaves twice.
+    // counts after expiry has despawned, so no toast leaves twice. Styling
+    // here rather than in `Update` colours a toast spawned anywhere in
+    // `Update` before its first frame is drawn.
     app.add_systems(
         PostUpdate,
-        (expire_toasts, cap_stacks)
+        (expire_toasts, cap_stacks, theme::style_toasts)
             .chain()
             .before(bevy_ui::UiSystems::Prepare),
     );
