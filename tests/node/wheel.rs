@@ -218,6 +218,35 @@ fn a_tick_inside_an_open_overlay_moves_nothing_it_is_drawn_over() {
     );
 }
 
+/// A `bevy_ui` node carrying `ModalOpen`, and no widget, confines a tick
+/// by its laid-out rect: the scroll node it holds moves, and the one it is
+/// drawn over does not.
+#[test]
+fn a_tick_inside_a_node_modal_scrolls_its_own_node_only() {
+    let mut app = app();
+    let beneath = spawn_node(&mut app, Overflow::scroll_y(), (8.0, 3.0));
+    let root = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: bevy_ui::PositionType::Absolute,
+                width: Val::Px(8.0),
+                height: Val::Px(3.0),
+                ..Node::default()
+            },
+            ModalOpen,
+        ))
+        .id();
+    let own = spawn_node(&mut app, Overflow::scroll_y(), (8.0, 3.0));
+    app.world_mut().entity_mut(own).insert(ChildOf(root));
+    settle(&mut app);
+
+    scroll_at(&mut app, 2, 1, 1);
+
+    assert_eq!(scrolled(&app, own).y, 1.0, "the modal admits its own");
+    assert_eq!(scrolled(&app, beneath), Vec2::ZERO, "and covers the rest");
+}
+
 #[test]
 fn an_open_plurimus_overlay_blocks_node_ticks_outside_it() {
     let mut app = app();

@@ -16,9 +16,9 @@
 
 use core::iter;
 
-use crate::ratatui_core::layout::Position;
+use crate::ratatui_core::layout::{Position, Rect};
 use bevy_ecs::entity::Entity;
-use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Query, With};
+use bevy_ecs::prelude::{ChildOf, Commands, Component, EntityEvent, Or, Query, With};
 use bevy_ecs::system::SystemParam;
 
 use crate::bevy_picking::Pickable;
@@ -26,10 +26,11 @@ use crate::ui::interaction::ComputedWidgetArea;
 use crate::ui::node::ComputedNodeRect;
 
 /// Present on a modal overlay root while it is showing. The root's
-/// [`ComputedWidgetArea`] is the geometry that confines input: a pointer
-/// inside it reaches this modal's subtree and nothing else, and one outside
-/// every open modal dismisses. Its owner removes the component when the
-/// modal closes.
+/// [`ComputedWidgetArea`] is the geometry that confines input, or, on a
+/// `bevy_ui` node that is not a widget, its laid-out [`ComputedNodeRect`]:
+/// a pointer inside it reaches this modal's subtree and nothing else, and
+/// one outside every open modal dismisses. Its owner removes the component
+/// when the modal closes.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ModalOpen;
 
@@ -81,6 +82,29 @@ pub(crate) struct ModalExempt;
 
 type Exempt = (&'static ComputedNodeRect, Option<&'static Pickable>);
 
+type OpenRoot = (
+    Entity,
+    Option<&'static ComputedWidgetArea>,
+    Option<&'static ComputedNodeRect>,
+);
+
+type Geometry = Or<(With<ComputedWidgetArea>, With<ComputedNodeRect>)>;
+
+/// An open root's geometry: its widget area, or the visible rect of a node
+/// that is not a widget.
+fn area(
+    (_, widget, node): (
+        Entity,
+        Option<&ComputedWidgetArea>,
+        Option<&ComputedNodeRect>,
+    ),
+) -> Rect {
+    widget.map_or_else(
+        || node.map_or(Rect::ZERO, |node| node.visible),
+        |area| area.0,
+    )
+}
+
 /// Whether an exempt node is under `position` and takes the pointer. One
 /// the pointer passes through stands under the barrier like anything else.
 fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable>)) -> bool {
@@ -92,7 +116,7 @@ fn exempt_at(position: Position) -> impl Fn((&ComputedNodeRect, Option<&Pickable
 /// The open-modal state the picking backend and the wheel router consult.
 #[derive(SystemParam)]
 pub(crate) struct ModalGuard<'w, 's> {
-    open: Query<'w, 's, (Entity, &'static ComputedWidgetArea), With<ModalOpen>>,
+    open: Query<'w, 's, OpenRoot, (With<ModalOpen>, Geometry)>,
     exempt: Query<'w, 's, Exempt, With<ModalExempt>>,
     parents: Query<'w, 's, &'static ChildOf>,
 }
@@ -125,7 +149,7 @@ impl ModalGuard<'_, '_> {
     }
 
     pub(crate) fn dismiss_all(&self, cause: DismissCause, commands: &mut Commands) {
-        for (root, _) in self.open.iter() {
+        for (root, ..) in self.open.iter() {
             commands.trigger(ModalDismiss::new(root, cause));
         }
     }
@@ -134,7 +158,7 @@ impl ModalGuard<'_, '_> {
     /// there were any.
     pub(crate) fn dismiss_unowned(&self, toggle: Entity, commands: &mut Commands) -> bool {
         let mut dismissed = false;
-        for (root, _) in self.open.iter() {
+        for (root, ..) in self.open.iter() {
             if !self
                 .parents
                 .iter_ancestors(root)
@@ -156,12 +180,12 @@ impl ModalGuard<'_, '_> {
     }
 
     fn confines(&self, position: Position) -> bool {
-        self.open.iter().any(|(_, area)| area.0.contains(position))
+        self.open.iter().any(|root| area(root).contains(position))
     }
 
     fn contains(&self, position: Position, entity: Entity) -> bool {
         self.open
             .get(entity)
-            .is_ok_and(|(_, area)| area.0.contains(position))
+            .is_ok_and(|root| area(root).contains(position))
     }
 }

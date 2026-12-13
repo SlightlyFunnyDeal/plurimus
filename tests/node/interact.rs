@@ -19,7 +19,7 @@ use plurimus::terminal::TerminalSize;
 use plurimus::testing::{
     click, move_to, press_key, release_at, send_focus, send_press_at, set_focus,
 };
-use plurimus::ui::modal::ModalOpen;
+use plurimus::ui::modal::{DismissCause, ModalDismiss, ModalOpen};
 use plurimus::ui::node::NodePlugin;
 use plurimus::ui::{Activate, Hovered, InteractionDisabled, Pressed};
 use plurimus::widget::{UiArea, UiWidget};
@@ -191,6 +191,54 @@ fn a_press_inside_an_open_overlay_reaches_only_its_own_nodes() {
 
     assert_eq!(activations(&app), &[own], "beneath {beneath:?} is covered");
 }
+
+/// A `bevy_ui` node carrying `ModalOpen`, and no widget, confines by its
+/// laid-out rect: a press inside reaches its own button, and one outside
+/// reaches nothing and dismisses it.
+#[test]
+fn a_node_carrying_modal_open_confines_and_dismisses_by_its_laid_out_rect() {
+    let mut app = app();
+    app.add_observer(|dismiss: On<ModalDismiss>, mut log: ResMut<Dismissals>| {
+        log.0.push(dismiss.cause);
+    });
+    app.init_resource::<Dismissals>();
+    let page = app
+        .world_mut()
+        .spawn(Node {
+            padding: UiRect::top(Val::Px(2.0)),
+            ..full_screen()
+        })
+        .id();
+    let beneath = button(&mut app, page);
+    let overlay = app
+        .world_mut()
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(10.0),
+                width: Val::Px(10.0),
+                height: Val::Px(6.0),
+                flex_direction: FlexDirection::Column,
+                ..Node::default()
+            },
+            ModalOpen,
+        ))
+        .id();
+    let own = button(&mut app, overlay);
+    settle(&mut app);
+
+    click(&mut app, 12, 0);
+    click(&mut app, 2, 2);
+
+    assert_eq!(activations(&app), &[own], "beneath {beneath:?} is covered");
+    assert_eq!(
+        app.world().resource::<Dismissals>().0,
+        [DismissCause::Press]
+    );
+}
+
+#[derive(Resource, Default)]
+struct Dismissals(Vec<DismissCause>);
 
 /// A root spawned after an open overlay stacks above it on `bevy_ui`'s own
 /// order, as a toast or a status bar would; inside the overlay's rect it is
