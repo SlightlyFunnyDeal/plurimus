@@ -27,7 +27,9 @@ presenter writes the cells that changed through a ratatui `Backend`.
 - A second widget model. Where `bevy_ui_widgets` has a control, plurimus uses
   its components and events.
 - Terminal-only escape hatches. An API that works in a terminal and cannot work
-  in a window is not added.
+  in a window is not added to the core, `terminal` or `ui`. A backend module
+  keeps items of its own for the terminal or page it owns: taking it over,
+  handing it to other work, restoring it.
 - A renderer. 3d draws through `bevy_render` and reads the image back; text is
   measured in cells, never shaped by a font.
 
@@ -158,8 +160,9 @@ the installed backend serves them.
 
 ## Rules
 
-1. **One presenter.** Only the presenter writes to the terminal. Everything else
-   produces drawable data or asks for a side effect through a request.
+1. **One presenter.** While plurimus holds the terminal, only the presenter
+   writes to it. Everything else produces drawable data or asks for a side
+   effect through a request.
 2. **Bevy's types are the vocabulary.** Cameras, input messages, pointer events,
    interaction state (`Hovered`, `Pressed`, `Checked`), control events
    (`Activate`, `ValueChange`) and ordering (`ZIndex`, `GlobalZIndex`) are

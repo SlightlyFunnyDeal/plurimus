@@ -30,6 +30,8 @@ pub(crate) mod viewport;
 pub use bevy_extract::{Extract, ExtractSchedule, MainEntity, MainWorld};
 pub use camera::{CameraBuffer, DefaultCamera, ExtractedCamera, TerminalCamera, camera_buffer_mut};
 pub use compositor::FrameBuffer;
+#[cfg(feature = "crossterm")]
+pub(crate) use present::Presented;
 pub use present::{PresenterPlugin, TerminalContext};
 pub use sub_app::{
     CompositeSystems, RasterizeSystems, TerminalRender, TerminalRenderApp, TerminalRenderAppExt,

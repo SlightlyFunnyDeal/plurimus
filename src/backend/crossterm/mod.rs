@@ -1,5 +1,6 @@
 //! Crossterm backend for plurimus: terminal lifecycle (raw mode, alternate
-//! screen, restore-on-exit), the presenter, and crossterm event translation.
+//! screen, restore-on-exit, hand-offs), the presenter, and crossterm event
+//! translation.
 //!
 //! It takes over the terminal on build, pumps crossterm events into the
 //! input contract, and hands core a backend to present through. Core stays
@@ -9,9 +10,11 @@
 
 mod context;
 mod events;
+mod handoff;
 mod request;
 
 pub use context::{install_panic_hook, restore};
+pub use handoff::{Handoff, with_terminal_released};
 
 #[cfg(unix)]
 use std::fs::File;
@@ -31,8 +34,9 @@ use bevy_ecs::prelude::IntoScheduleConfigs;
 /// [`CorePlugin`](crate::render::CorePlugin) in an app that assembles its own
 /// set, and after any setup that can still refuse the launch. Adding this
 /// plugin takes over the terminal: raw mode and the alternate screen stay
-/// active until the app exits, and a restore-on-panic hook is installed
-/// (restoration is idempotent). A title an app sets through
+/// active until the app exits, except while [`with_terminal_released`]
+/// hands the terminal to other work, and a restore-on-panic hook is
+/// installed (restoration is idempotent). A title an app sets through
 /// [`TerminalRequest::SetTitle`](crate::terminal::TerminalRequest::SetTitle)
 /// is handed back too, on terminals that keep a title stack; the others
 /// keep the app's title. The kitty keyboard protocol is enabled whenever the
@@ -167,20 +171,29 @@ impl<W: Write + Send + Sync + 'static> Plugin for CrosstermPlugin<W> {
             app.add_plugins(crate::input::TermPlugin);
         }
         app.insert_resource(size);
+        app.insert_resource(handoff::Handoffs::terminal());
         app.insert_resource(InputCapabilities::none());
         if self.detect_color_depth {
             app.insert_resource(color_depth);
         }
         app.add_systems(First, events::pump_events.in_set(InputSystems::Pump));
         app.add_plugins(PresenterPlugin::new(backend));
-        app.add_extract_systems((
-            request::write_terminal_requests::<W>,
-            request::write_cursor_style::<W>,
-        ));
+        app.add_extract_systems(
+            (
+                handoff::repaint_after_handoff::<W>,
+                (
+                    request::write_terminal_requests::<W>,
+                    request::write_cursor_style::<W>,
+                ),
+            )
+                .chain(),
+        );
         app.sub_app_mut(TerminalRenderApp)
             .insert_resource(context::RestoreOnDrop)
+            .insert_resource(handoff::Handoffs::terminal())
             .insert_resource(request::ClipboardEnabled(self.clipboard))
-            .insert_resource(request::PreviousCursorStyle::default());
+            .insert_resource(request::PreviousCursorStyle::default())
+            .insert_resource(request::LastTitle::default());
     }
 }
 

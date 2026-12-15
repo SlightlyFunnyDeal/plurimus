@@ -7,13 +7,19 @@ use crossterm::event::{
 
 use crossterm::event::Event;
 
-use crate::input::InputCapabilities;
-use bevy_ecs::prelude::World;
+use crate::input::{InputCapabilities, InputSystems, KeyModifiers};
+use crate::terminal::{TerminalResized, TerminalSize};
+use bevy_app::{App, First};
+use bevy_ecs::message::Messages;
+use bevy_ecs::prelude::{IntoScheduleConfigs, Local, Res, World};
 use bevy_ecs::system::{IntoSystem, System};
+use bevy_input::ButtonInput;
+use bevy_input::keyboard::KeyCode;
+use bevy_window::Window;
 
 use super::{
-    TerminalPointer, autorepeat_press_at, convert_key, convert_mouse, learn_capabilities,
-    pump_events,
+    EventSinks, TerminalPointer, autorepeat_press_at, convert_key, convert_mouse,
+    learn_capabilities, pump_events, report_handoff,
 };
 
 fn key_event(code: CtKeyCode, kind: KeyEventKind) -> Event {
@@ -218,4 +224,73 @@ fn a_press_proves_nothing_and_nothing_is_unlearned() {
 #[test]
 fn the_pump_shares_its_resources_with_the_sink() {
     IntoSystem::into_system(pump_events).initialize(&mut World::new());
+}
+
+/// A key held on the first frame, and a hand-off reported on the second
+/// with the terminal measured at `measured`.
+fn app_handing_off(measured: (u16, u16)) -> App {
+    let mut app = App::new();
+    app.add_plugins((crate::render::CorePlugin, crate::input::TermPlugin));
+    app.insert_resource(TerminalSize::new(10, 2));
+    app.add_systems(
+        First,
+        (move |mut sinks: EventSinks, size: Res<TerminalSize>, mut frame: Local<u8>| {
+            match *frame {
+                0 => sinks.input.key(
+                    Key::Character("a".into()),
+                    ButtonState::Pressed,
+                    false,
+                    KeyModifiers::none(),
+                ),
+                1 => report_handoff(&mut sinks, *size, Ok(measured)),
+                _ => {}
+            }
+            *frame += 1;
+        })
+        .in_set(InputSystems::Pump),
+    );
+    app.update();
+    app
+}
+
+// The other work received the key's release, so the app must not keep it
+// held, and the terminal is back in front.
+#[test]
+fn a_hand_off_releases_held_keys_and_leaves_the_window_focused() {
+    let mut app = app_handing_off((10, 2));
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyA)
+    );
+
+    app.update();
+
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyA)
+    );
+    let mut windows = app.world_mut().query::<&Window>();
+    assert!(windows.single(app.world()).unwrap().focused);
+}
+
+#[test]
+fn a_hand_off_reports_a_size_that_changed_meanwhile() {
+    let mut resized = app_handing_off((12, 3));
+    let mut unchanged = app_handing_off((10, 2));
+    let sizes_written = |app: &mut App| -> Vec<TerminalResized> {
+        app.world_mut()
+            .resource_mut::<Messages<TerminalResized>>()
+            .drain()
+            .collect()
+    };
+    sizes_written(&mut resized);
+    sizes_written(&mut unchanged);
+
+    resized.update();
+    unchanged.update();
+
+    assert_eq!(sizes_written(&mut resized), [TerminalResized::new(12, 3)]);
+    assert_eq!(sizes_written(&mut unchanged), []);
 }

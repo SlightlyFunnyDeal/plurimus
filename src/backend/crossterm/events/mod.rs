@@ -7,17 +7,19 @@
 //! [`TerminalResized`](crate::terminal::TerminalResized) rather than an event
 //! anyone polls for.
 
+use std::io;
 use std::time::Duration;
 
-use bevy_ecs::prelude::{Local, MessageWriter};
+use bevy_ecs::prelude::{Local, MessageWriter, Res, ResMut};
 use bevy_ecs::system::SystemParam;
 use bevy_input::ButtonState;
 use bevy_input::keyboard::Key;
 use crossterm::event::{self, Event, KeyEvent, KeyEventKind, MouseEventKind};
 
+use super::handoff::Handoffs;
 use crate::input::{InputCapabilities, KeyModifiers, MouseButton, PasteMessage, TerminalInput};
 use crate::ratatui_core::layout::Position;
-use crate::terminal::TerminalResized;
+use crate::terminal::{TerminalResized, TerminalSize};
 
 #[derive(SystemParam)]
 pub(crate) struct EventSinks<'w, 's> {
@@ -86,10 +88,31 @@ pub(crate) fn pump_events(
     mut sinks: EventSinks,
     mut batch: Local<Vec<Event>>,
     mut encoding: Local<RepeatEncoding>,
+    mut handoffs: ResMut<Handoffs>,
+    size: Res<TerminalSize>,
 ) {
+    if handoffs.taken_back() {
+        report_handoff(&mut sinks, *size, crossterm::terminal::size());
+    }
     drain(&mut batch, &mut encoding);
     sinks.input.learn(|known| learn_capabilities(&batch, known));
     forward_batch(&mut batch, &mut sinks, &mut encoding);
+}
+
+/// The terminal was handed to other work and taken back, which a window
+/// reports as losing focus and gaining it again: that releases every key
+/// and button held across it, whose releases the other work received.
+///
+/// Taking the terminal back discarded the input that came meanwhile, a
+/// resize included, so the size is measured instead.
+fn report_handoff(sinks: &mut EventSinks, size: TerminalSize, measured: io::Result<(u16, u16)>) {
+    sinks.input.focus(false);
+    sinks.input.focus(true);
+    if let Ok((cols, rows)) = measured
+        && TerminalSize::new(cols, rows) != size
+    {
+        sinks.resize.write(TerminalResized::new(cols, rows));
+    }
 }
 
 fn drain(batch: &mut Vec<Event>, encoding: &mut RepeatEncoding) {
