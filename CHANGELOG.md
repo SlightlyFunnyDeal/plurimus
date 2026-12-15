@@ -6,6 +6,29 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `backend::crossterm::with_terminal_released(handoff, work)` hands the
+  terminal to other work and takes it back: an editor, a pager, a shell, or
+  a password prompt such as a curses pinentry. Everything `CrosstermPlugin`
+  set up is undone while `work` runs, and set up again after it. The next
+  frame redraws every cell and sends the cursor shape and the window title
+  again. It also reports a focus loss and regain, which releases every key
+  held when the terminal was handed over. A size that changed meanwhile
+  arrives as `TerminalResized`.
+- Replies the other programs leave in the terminal's input, and keys typed
+  while they ran, are discarded instead of read as keys.
+- `Handoff` says how the terminal is handed over. By default the shell gets
+  its screen back. `Handoff::with_keep_screen(true)` keeps the app's last
+  frame and its window title up, for work that may draw nothing, such as a
+  password command whose secret is cached.
+- On unix, Ctrl+C and Ctrl+\ pressed in the other work do not end the
+  app: SIGINT and SIGQUIT are ignored while `work` runs, as C's `system()`
+  ignores them.
+- The `handoff` example, a notes browser: Enter edits a note in `$VISUAL`
+  or `$EDITOR`, `v` pages it in `$PAGER`, and `p` runs a password prompt
+  that keeps the screen.
+
 ## [1.1.0] - 2026-12-13
 
 Toasts, and modals that shield only what is stacked beneath them.
