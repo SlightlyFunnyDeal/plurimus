@@ -7,7 +7,7 @@
 //! same time; what the keyboard reports is learned later, from what arrives.
 
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -81,26 +81,11 @@ impl TerminalState {
         Ok(())
     }
 
-    /// Queues the input modes the setup remembered.
-    fn queue_remembered_modes(&self, writer: &mut impl Write) -> io::Result<()> {
-        self.queue_input_modes(
-            writer,
-            self.kitty_supported.load(Ordering::Relaxed),
-            self.mouse.load(Ordering::Relaxed),
-            self.paste.load(Ordering::Relaxed),
-        )
-    }
-
-    /// Queues the input modes, kitty's after the screen they belong to:
-    /// a terminal keeps one stack of keyboard flags per screen.
-    fn queue_input_modes(
-        &self,
-        writer: &mut impl Write,
-        kitty: bool,
-        mouse: bool,
-        paste: bool,
-    ) -> io::Result<()> {
-        if kitty {
+    /// Queues the input modes the setup remembered, kitty's after the screen
+    /// they belong to: a terminal keeps one stack of keyboard flags per
+    /// screen.
+    fn queue_input_modes(&self, writer: &mut impl Write) -> io::Result<()> {
+        if self.kitty_supported.load(Ordering::Relaxed) {
             queue!(
                 writer,
                 PushKeyboardEnhancementFlags(
@@ -112,10 +97,10 @@ impl TerminalState {
             )?;
             self.kitty_pushed.store(true, Ordering::Relaxed);
         }
-        if mouse {
+        if self.mouse.load(Ordering::Relaxed) {
             queue!(writer, EnableMouseCapture)?;
         }
-        if paste {
+        if self.paste.load(Ordering::Relaxed) {
             queue!(writer, EnableBracketedPaste)?;
         }
         // Unconditional: mode 1004 reports nothing about the user and costs
@@ -127,14 +112,14 @@ impl TerminalState {
     /// Undoes every mode the setup entered and flushes, best-effort: a write
     /// that fails leaves the rest to be tried. Keeping the screen keeps the
     /// alternate screen and the saved title.
-    fn release(&self, writer: &mut impl Write, leave_screen: bool) {
+    fn release(&self, writer: &mut impl Write, keep_screen: bool) {
         if self.kitty_pushed.swap(false, Ordering::Relaxed) {
             let _ = queue!(writer, PopKeyboardEnhancementFlags);
         }
         if self.shape_written.swap(false, Ordering::Relaxed) {
             let _ = queue!(writer, SetCursorStyle::DefaultUserShape);
         }
-        if leave_screen && self.title_pushed.swap(false, Ordering::Relaxed) {
+        if !keep_screen && self.title_pushed.swap(false, Ordering::Relaxed) {
             let _ = queue!(writer, PopTitle);
         }
         let _ = queue!(
@@ -143,7 +128,7 @@ impl TerminalState {
             DisableBracketedPaste,
             DisableFocusChange
         );
-        if leave_screen {
+        if !keep_screen {
             let _ = queue!(writer, LeaveAlternateScreen);
         }
         let _ = execute!(writer, Show);
@@ -204,7 +189,7 @@ pub(crate) fn init<W: Write + Send + Sync + 'static>(
     let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
     TERMINAL.remember(kitty, mouse, paste);
     TERMINAL.queue_screen(&mut writer)?;
-    TERMINAL.queue_remembered_modes(&mut writer)?;
+    TERMINAL.queue_input_modes(&mut writer)?;
     writer.flush()?;
     TERMINAL.held.store(true, Ordering::Relaxed);
     let (cols, rows) = terminal::size()?;
@@ -266,7 +251,7 @@ pub(crate) fn is_held() -> bool {
     TERMINAL.held.load(Ordering::Relaxed)
 }
 
-/// Counts the hand-offs that took the terminal back.
+/// The count of hand-offs that took the terminal back.
 pub(crate) fn retaken() -> &'static AtomicUsize {
     &TERMINAL.retaken
 }
@@ -275,7 +260,7 @@ pub(crate) fn retaken() -> &'static AtomicUsize {
 /// work borrows it.
 pub(crate) fn hand_over(keep_screen: bool) {
     TERMINAL.held.store(false, Ordering::Relaxed);
-    TERMINAL.release(&mut restore_writer(), !keep_screen);
+    TERMINAL.release(&mut restore_writer(), keep_screen);
     let _ = terminal::disable_raw_mode();
 }
 
@@ -291,7 +276,7 @@ pub(crate) fn take_back() -> io::Result<()> {
     TERMINAL.queue_screen(&mut writer)?;
     writer.flush()?;
     discard_stale_input();
-    TERMINAL.queue_remembered_modes(&mut writer)?;
+    TERMINAL.queue_input_modes(&mut writer)?;
     writer.flush()?;
     TERMINAL.held.store(true, Ordering::Relaxed);
     TERMINAL.retaken.fetch_add(1, Ordering::Relaxed);
@@ -306,8 +291,14 @@ pub(crate) fn take_back() -> io::Result<()> {
 /// which a terminal sends after every earlier reply. What the probe skips it
 /// puts back, so the drain takes that too. A terminal that never answers
 /// costs the probe's timeout, as at startup.
+///
+/// The probe writes its query through stdout, so with stdout redirected
+/// there is no barrier, and a reply that has not arrived yet is not
+/// discarded.
 fn discard_stale_input() {
-    let _ = terminal::supports_keyboard_enhancement();
+    if io::stdout().is_terminal() {
+        let _ = terminal::supports_keyboard_enhancement();
+    }
     while event::poll(Duration::ZERO).unwrap_or(false) {
         if event::read().is_err() {
             break;
@@ -368,8 +359,10 @@ mod tests {
 
     fn queued(kitty: bool, mouse: bool, paste: bool) -> String {
         let mut writer = Vec::new();
-        TerminalState::new()
-            .queue_input_modes(&mut writer, kitty, mouse, paste)
+        let state = TerminalState::new();
+        state.remember(kitty, mouse, paste);
+        state
+            .queue_input_modes(&mut writer)
             .expect("queue into a Vec");
         String::from_utf8(writer).expect("escape sequences are utf-8")
     }
@@ -403,9 +396,9 @@ mod tests {
         state
     }
 
-    fn released(state: &TerminalState, leave_screen: bool) -> String {
+    fn released(state: &TerminalState, keep_screen: bool) -> String {
         let mut writer = Vec::new();
-        state.release(&mut writer, leave_screen);
+        state.release(&mut writer, keep_screen);
         String::from_utf8(writer).expect("escape sequences are utf-8")
     }
 
@@ -425,15 +418,15 @@ mod tests {
         ]
         .concat();
 
-        assert_eq!(released(&taken_over(), true), expected);
+        assert_eq!(released(&taken_over(), false), expected);
     }
 
     #[test]
     fn restoring_twice_pops_nothing_the_second_time() {
         let state = taken_over();
-        released(&state, true);
+        released(&state, false);
 
-        let again = released(&state, true);
+        let again = released(&state, false);
 
         assert!(
             !again.contains(&ansi(&PopKeyboardEnhancementFlags))
@@ -446,7 +439,7 @@ mod tests {
     fn keeping_the_screen_keeps_the_alternate_screen_and_the_title() {
         let state = taken_over();
 
-        let kept = released(&state, false);
+        let kept = released(&state, true);
 
         assert!(
             !kept.contains(&ansi(&LeaveAlternateScreen)) && !kept.contains(&ansi(&PopTitle)),
@@ -466,14 +459,17 @@ mod tests {
     #[test]
     fn the_setup_pushes_kitty_flags_on_the_screen_it_entered() {
         let state = TerminalState::new();
+        state.remember(true, false, false);
         let mut writer = Vec::new();
         state.queue_screen(&mut writer).expect("queue into a Vec");
         state
-            .queue_input_modes(&mut writer, true, false, false)
+            .queue_input_modes(&mut writer)
             .expect("queue into a Vec");
         let written = String::from_utf8(writer).expect("escape sequences are utf-8");
 
-        let entered = written.find("\x1b[?1049h").expect("the alternate screen");
+        let entered = written
+            .find(&ansi(&EnterAlternateScreen))
+            .expect("the alternate screen");
         let pushed = written.find("\x1b[>").expect("the kitty flags");
         assert!(entered < pushed, "{written:?}");
         assert!(state.kitty_pushed.load(Ordering::Relaxed));
@@ -486,14 +482,12 @@ mod tests {
         state.remember(true, true, true);
         let set_up = |writer: &mut Vec<u8>| {
             state.queue_screen(writer).expect("queue into a Vec");
-            state
-                .queue_remembered_modes(writer)
-                .expect("queue into a Vec");
+            state.queue_input_modes(writer).expect("queue into a Vec");
         };
         set_up(&mut writer);
-        state.release(&mut writer, !keep_screen);
+        state.release(&mut writer, keep_screen);
         set_up(&mut writer);
-        state.release(&mut writer, true);
+        state.release(&mut writer, false);
         String::from_utf8(writer).expect("escape sequences are utf-8")
     }
 
@@ -519,21 +513,5 @@ mod tests {
                 "keep_screen {keep_screen}: {written:?}"
             );
         }
-    }
-
-    #[test]
-    fn taking_back_sets_up_the_modes_the_setup_asked_for() {
-        let state = TerminalState::new();
-        state.remember(false, false, true);
-        let mut writer = Vec::new();
-
-        state
-            .queue_remembered_modes(&mut writer)
-            .expect("queue into a Vec");
-
-        assert_eq!(
-            String::from_utf8(writer).unwrap(),
-            queued(false, false, true)
-        );
     }
 }

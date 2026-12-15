@@ -279,18 +279,18 @@ fn a_hand_off_releases_held_keys_and_leaves_the_window_focused() {
 fn a_hand_off_reports_a_size_that_changed_meanwhile() {
     let mut resized = app_handing_off((12, 3));
     let mut unchanged = app_handing_off((10, 2));
-    let drain = |app: &mut App| -> Vec<TerminalResized> {
+    let sizes_written = |app: &mut App| -> Vec<TerminalResized> {
         app.world_mut()
             .resource_mut::<Messages<TerminalResized>>()
             .drain()
             .collect()
     };
-    drain(&mut resized);
-    drain(&mut unchanged);
+    sizes_written(&mut resized);
+    sizes_written(&mut unchanged);
 
     resized.update();
     unchanged.update();
 
-    assert_eq!(drain(&mut resized), [TerminalResized::new(12, 3)]);
-    assert_eq!(drain(&mut unchanged), []);
+    assert_eq!(sizes_written(&mut resized), [TerminalResized::new(12, 3)]);
+    assert_eq!(sizes_written(&mut unchanged), []);
 }

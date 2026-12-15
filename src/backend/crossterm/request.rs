@@ -34,12 +34,23 @@ const OSC52_MAX_BASE64: usize = 74_994;
 pub(crate) struct ClipboardEnabled(pub(crate) bool);
 
 /// The cursor shape last asked of the terminal, so an unchanged one costs
-/// no escape sequence.
+/// no escape sequence. `None` is a shape nobody knows.
 ///
 /// Starts at the default because the terminal starts at the user's own
 /// shape, so a first frame asking for it writes nothing.
-#[derive(Resource, Debug, Default, Clone, Copy)]
-pub(crate) struct PreviousCursorStyle(TerminalCursorStyle);
+#[derive(Resource, Debug, Clone, Copy)]
+pub(crate) struct PreviousCursorStyle(Option<TerminalCursorStyle>);
+
+impl PreviousCursorStyle {
+    /// After other work had the terminal, which may have left any shape.
+    pub(crate) const UNKNOWN: Self = Self(None);
+}
+
+impl Default for PreviousCursorStyle {
+    fn default() -> Self {
+        Self(Some(TerminalCursorStyle::default()))
+    }
+}
 
 /// The title last asked for, which taking the terminal back after a
 /// hand-off sends again: handing it over gave the window back its own.
@@ -84,7 +95,7 @@ fn serve<'a>(
             } => write_copy(writer, content, *destination, clipboard)?,
             TerminalRequest::SetTitle(asked) => {
                 queue!(writer, SetTitle(asked))?;
-                *title = Some(asked.clone());
+                title.get_or_insert_default().clone_from(asked);
                 true
             }
         };
@@ -105,10 +116,10 @@ pub(crate) fn write_cursor_style<W: Write + Send + Sync + 'static>(
     mut previous: ResMut<PreviousCursorStyle>,
 ) -> BevyResult {
     let wanted = **wanted;
-    if previous.0 == wanted {
+    if previous.0 == Some(wanted) {
         return Ok(());
     }
-    previous.0 = wanted;
+    previous.0 = Some(wanted);
     crate::backend::crossterm::context::mark_shape_written();
     let writer = &mut context.backend;
     queue!(writer, cursor_style(wanted))?;
@@ -177,14 +188,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use crate::ratatui_core::layout::Position;
-    use crate::render::{CorePlugin, PresenterPlugin, TerminalRenderApp, TerminalRenderAppExt};
+    use crate::ratatui_core::text::Line;
+    use crate::render::{
+        CorePlugin, PresenterPlugin, TerminalCamera, TerminalRenderApp, TerminalRenderAppExt,
+    };
     use crate::terminal::{TerminalCursor, TerminalSize};
+    use crate::widget::UiWidget;
     use bevy_app::{App, Last};
     use bevy_ecs::prelude::{IntoScheduleConfigs, MessageWriter, run_once};
 
     use std::sync::atomic::AtomicUsize;
 
-    use crate::backend::crossterm::handoff::{HandoffCounter, repaint_after_handoff};
+    use crate::backend::crossterm::handoff::{Handoffs, repaint_after_handoff};
     use crate::terminal::{LastCopied, RequestSystems};
 
     use super::*;
@@ -238,16 +253,19 @@ mod tests {
         app.add_plugins((CorePlugin, crate::input::TermPlugin));
         app.insert_resource(TerminalSize::new(10, 2));
         app.add_plugins(PresenterPlugin::new(CrosstermBackend::new(writer.clone())));
-        app.add_extract_systems((
-            repaint_after_handoff::<SharedWriter>
-                .before(write_terminal_requests::<SharedWriter>)
-                .before(write_cursor_style::<SharedWriter>),
-            write_terminal_requests::<SharedWriter>,
-            write_cursor_style::<SharedWriter>,
-        ));
+        app.add_extract_systems(
+            (
+                repaint_after_handoff::<SharedWriter>,
+                (
+                    write_terminal_requests::<SharedWriter>,
+                    write_cursor_style::<SharedWriter>,
+                ),
+            )
+                .chain(),
+        );
         let handoffs = Box::leak(Box::new(AtomicUsize::new(0)));
         app.sub_app_mut(TerminalRenderApp)
-            .insert_resource(HandoffCounter::new(handoffs))
+            .insert_resource(Handoffs::new(handoffs))
             .insert_resource(ClipboardEnabled(clipboard))
             .insert_resource(PreviousCursorStyle::default())
             .insert_resource(LastTitle::default());
@@ -257,7 +275,7 @@ mod tests {
     fn hand_off(app: &App) {
         app.sub_app(TerminalRenderApp)
             .world()
-            .resource::<HandoffCounter>()
+            .resource::<Handoffs>()
             .bump();
     }
 
@@ -470,6 +488,8 @@ mod tests {
     #[test]
     fn a_hand_off_repaints_the_frame_and_reissues_the_shape_and_title() {
         let (mut app, writer) = app_serving_requests(false);
+        app.world_mut().spawn(TerminalCamera::default());
+        app.world_mut().spawn(UiWidget::new(Line::from("cells")));
         app.world_mut()
             .write_message(TerminalRequest::SetTitle("notes".into()));
         *app.world_mut().resource_mut::<TerminalCursorStyle>() = TerminalCursorStyle::SteadyBar;
@@ -481,7 +501,8 @@ mod tests {
 
         let after = &writer.written()[before..];
         for (what, sequence) in [
-            ("the frame, cleared and drawn", "\x1b[2J"),
+            ("the frame, cleared", "\x1b[2J"),
+            ("the frame's cells", "cells"),
             ("the shape", "\x1b[6 q"),
             ("the title", "notes"),
         ] {
@@ -501,5 +522,20 @@ mod tests {
         app.update();
 
         assert_eq!(writer.written(), before);
+    }
+
+    // The other work may leave a shape of its own, so even the default the
+    // app has not changed is asked for again.
+    #[test]
+    fn a_hand_off_asks_for_the_default_shape_again() {
+        let (mut app, writer) = app_serving_requests(false);
+        app.update();
+        let before = writer.written().len();
+
+        hand_off(&app);
+        app.update();
+
+        let after = &writer.written()[before..];
+        assert!(after.contains("\x1b[0 q"), "{after:?}");
     }
 }

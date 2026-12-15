@@ -4,15 +4,15 @@
 //! [`context`](super::context) releases and retakes the terminal; this file
 //! is the call an app makes, and how the frame learns the terminal came
 //! back. The frame waits while the work runs, so nothing reads input or
-//! draws meanwhile, and the systems here compare a count of hand-offs with
-//! the one they saw last.
+//! draws meanwhile, and each world compares a count of hand-offs with the
+//! one it saw last.
 
 use std::io::{self, Write};
+use std::mem;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bevy_ecs::error::Result as BevyResult;
-use bevy_ecs::prelude::{Local, Res, ResMut, Resource};
-use bevy_ecs::system::SystemParam;
+use bevy_ecs::prelude::{Res, ResMut, Resource};
 use crossterm::queue;
 use crossterm::terminal::SetTitle;
 use ratatui_crossterm::CrosstermBackend;
@@ -64,7 +64,10 @@ impl Handoff {
 /// behind, which would read as keys once they exit. Taking the terminal
 /// back waits for the terminal to answer a query of its own, then discards
 /// everything that came before, keys typed meanwhile included. A terminal
-/// that never answers costs a two-second wait, as at startup.
+/// that never answers costs a two-second wait, as at startup. With stdout
+/// redirected, as [`CrosstermPlugin::tty`](super::CrosstermPlugin::tty)
+/// allows, the query cannot be sent, so only what has already arrived is
+/// discarded.
 ///
 /// # The frame waits
 ///
@@ -82,7 +85,7 @@ impl Handoff {
 /// unix, SIGINT and SIGQUIT are therefore ignored while `work` runs, as C's
 /// `system()` ignores them, and handed back after. That covers this process
 /// only: a child started before the call keeps its own handlers. On Windows
-/// a console Ctrl+C is not handled.
+/// a console Ctrl+C is not handled, and hand-offs there are untested.
 ///
 /// # Keeping the screen
 ///
@@ -126,26 +129,34 @@ pub fn with_terminal_released<T>(handoff: Handoff, work: impl FnOnce() -> T) -> 
     Ok(done)
 }
 
-/// A count of hand-offs that took the terminal back, which both worlds read
-/// to notice one, and its value when the app was built: a hand-off in a
-/// startup system comes before any frame looks.
-#[derive(Resource, Clone, Copy)]
-pub(crate) struct HandoffCounter {
+/// The count of hand-offs that took the terminal back, and the one a world
+/// saw last. Each world has its own and one system reading it.
+///
+/// What was seen starts at the count when the app was built, since a
+/// hand-off in a startup system comes before any frame looks.
+#[derive(Resource)]
+pub(crate) struct Handoffs {
     count: &'static AtomicUsize,
-    built_at: usize,
+    seen: usize,
 }
 
-impl HandoffCounter {
+impl Handoffs {
     pub(crate) fn new(count: &'static AtomicUsize) -> Self {
         Self {
             count,
-            built_at: count.load(Ordering::Relaxed),
+            seen: count.load(Ordering::Relaxed),
         }
     }
 
     /// The terminal's own count.
     pub(crate) fn terminal() -> Self {
         Self::new(context::retaken())
+    }
+
+    /// Whether a hand-off took the terminal back since the last call.
+    pub(crate) fn taken_back(&mut self) -> bool {
+        let count = self.count.load(Ordering::Relaxed);
+        mem::replace(&mut self.seen, count) != count
     }
 
     /// Counts a hand-off, as taking the terminal back does.
@@ -155,37 +166,22 @@ impl HandoffCounter {
     }
 }
 
-/// Notices the terminal being taken back.
-#[derive(SystemParam)]
-pub(crate) struct TakenBack<'w, 's> {
-    counter: Res<'w, HandoffCounter>,
-    seen: Local<'s, Option<usize>>,
-}
-
-impl TakenBack<'_, '_> {
-    /// Whether a hand-off took the terminal back since the last call, or
-    /// for the first call, since the app was built.
-    pub(crate) fn since_last_call(&mut self) -> bool {
-        let count = self.counter.count.load(Ordering::Relaxed);
-        self.seen.replace(count).unwrap_or(self.counter.built_at) != count
-    }
-}
-
 /// Repaints the terminal after a hand-off: the presenter forgets what it
-/// drew, and the cursor shape and the title go out again, since handing the
-/// terminal over reset the one and gave the window back its own.
+/// drew, the cursor shape is unknown, since the other work may have left
+/// its own, and the title goes out again, since handing the terminal over
+/// gave the window back its own.
 pub(crate) fn repaint_after_handoff<W: Write + Send + Sync + 'static>(
-    mut taken_back: TakenBack,
+    mut handoffs: ResMut<Handoffs>,
     mut presented: Presented,
     mut style: ResMut<PreviousCursorStyle>,
     title: Res<LastTitle>,
     mut context: ResMut<TerminalContext<CrosstermBackend<W>>>,
 ) -> BevyResult {
-    if !taken_back.since_last_call() {
+    if !handoffs.taken_back() {
         return Ok(());
     }
     presented.forget();
-    *style = PreviousCursorStyle::default();
+    *style = PreviousCursorStyle::UNKNOWN;
     if let Some(title) = &title.0 {
         let writer = &mut context.backend;
         queue!(writer, SetTitle(title))?;
@@ -272,9 +268,6 @@ mod interrupts {
 
 #[cfg(test)]
 mod tests {
-    use bevy_ecs::system::SystemId;
-    use bevy_ecs::world::World;
-
     use super::*;
 
     #[test]
@@ -284,31 +277,24 @@ mod tests {
         assert_eq!(with_terminal_released(Handoff::default(), || 7).unwrap(), 7);
     }
 
-    fn looking_at(count: &'static AtomicUsize) -> (World, SystemId<(), bool>) {
-        let mut world = World::new();
-        world.insert_resource(HandoffCounter::new(count));
-        let look = world.register_system(|mut taken_back: TakenBack| taken_back.since_last_call());
-        (world, look)
-    }
-
     #[test]
     fn a_hand_off_is_seen_once() {
         static HANDOFFS: AtomicUsize = AtomicUsize::new(3);
-        let (mut world, look) = looking_at(&HANDOFFS);
+        let mut handoffs = Handoffs::new(&HANDOFFS);
 
-        assert!(!world.run_system(look).unwrap(), "earlier apps' hand-offs");
+        assert!(!handoffs.taken_back(), "earlier apps' hand-offs");
         HANDOFFS.fetch_add(1, Ordering::Relaxed);
-        assert!(world.run_system(look).unwrap());
-        assert!(!world.run_system(look).unwrap(), "seen already");
+        assert!(handoffs.taken_back());
+        assert!(!handoffs.taken_back(), "seen already");
     }
 
     #[test]
     fn a_hand_off_before_the_first_frame_is_seen() {
         static HANDOFFS: AtomicUsize = AtomicUsize::new(3);
-        let (mut world, look) = looking_at(&HANDOFFS);
+        let mut handoffs = Handoffs::new(&HANDOFFS);
 
         HANDOFFS.fetch_add(1, Ordering::Relaxed);
 
-        assert!(world.run_system(look).unwrap());
+        assert!(handoffs.taken_back());
     }
 }

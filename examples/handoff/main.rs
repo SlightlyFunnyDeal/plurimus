@@ -15,7 +15,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -76,10 +76,17 @@ fn main() -> io::Result<AppExit> {
     Ok(app.run())
 }
 
-/// The notes on disk, which one is chosen, and what the last hand-off did.
+/// The notes on disk, and what the browser shows of them.
 #[derive(Resource)]
 struct Notes {
     dir: TempDir,
+    view: NotesView,
+}
+
+/// What the browser shows: the notes, the chosen one's text, and what the
+/// last hand-off did.
+#[derive(Clone)]
+struct NotesView {
     names: Vec<String>,
     selected: usize,
     preview: String,
@@ -95,31 +102,59 @@ impl Notes {
         }
         let mut notes = Self {
             dir,
-            names: SEEDS.iter().map(|(name, _)| (*name).to_owned()).collect(),
-            selected: 0,
-            preview: String::new(),
-            status: "enter edits, v pages, p asks for a passphrase, q quits".into(),
+            view: NotesView {
+                names: SEEDS.iter().map(|(name, _)| (*name).to_owned()).collect(),
+                selected: 0,
+                preview: String::new(),
+                status: "enter edits, v pages, p asks for a passphrase, q quits".into(),
+            },
         };
         notes.read_selected();
         Ok(notes)
     }
 
     fn selected_path(&self) -> PathBuf {
-        self.dir.path().join(&self.names[self.selected])
+        self.dir.path().join(&self.view.names[self.view.selected])
     }
 
     /// Reads the chosen note again, which the editor may have changed.
     fn read_selected(&mut self) {
-        self.preview = fs::read_to_string(self.selected_path())
+        self.view.preview = fs::read_to_string(self.selected_path())
             .unwrap_or_else(|error| format!("could not read the note: {error}"));
     }
 
     fn select(&mut self, step: isize) {
-        self.selected = self
+        let selected = self
+            .view
             .selected
             .saturating_add_signed(step)
-            .min(self.names.len().saturating_sub(1));
-        self.read_selected();
+            .min(self.view.names.len().saturating_sub(1));
+        if selected != self.view.selected {
+            self.view.selected = selected;
+            self.read_selected();
+        }
+    }
+
+    /// Runs the program the first set variable names, or `fallback`, on the
+    /// chosen note, leaving the screen so it has the whole terminal, and
+    /// answers how it went.
+    fn open_with(&self, variables: &[&str], fallback: &str) -> String {
+        let program = variables
+            .iter()
+            .filter_map(|variable| std::env::var(variable).ok())
+            .find(|program| !program.trim().is_empty())
+            .unwrap_or_else(|| fallback.to_owned());
+        let mut words = program.split_whitespace();
+        let name = words.next().unwrap_or_default();
+        let path = self.selected_path();
+        let ran = with_terminal_released(Handoff::default(), || {
+            Command::new(name).args(words).arg(&path).status()
+        });
+        match ran.and_then(|status| status) {
+            Ok(status) if status.success() => format!("back from {program}"),
+            Ok(status) => format!("{program} exited with {status}"),
+            Err(error) => format!("could not run {program}: {error}"),
+        }
     }
 }
 
@@ -128,13 +163,13 @@ struct View;
 
 fn spawn_view(mut commands: Commands, notes: Res<Notes>) {
     commands.spawn(TerminalCamera::default());
-    commands.spawn((View, UiWidget::new(NotesView::of(&notes))));
+    commands.spawn((View, UiWidget::new(notes.view.clone())));
 }
 
 fn redraw(notes: Res<Notes>, mut view: Query<&mut UiWidget, With<View>>) {
     if notes.is_changed() {
         for mut widget in &mut view {
-            *widget = UiWidget::new(NotesView::of(&notes));
+            *widget = UiWidget::new(notes.view.clone());
         }
     }
 }
@@ -154,51 +189,20 @@ fn handle_keys(
             Key::ArrowUp => notes.select(-1),
             Key::ArrowDown => notes.select(1),
             Key::Enter if !key.repeat => {
-                let path = notes.selected_path();
-                let editor = program(&["VISUAL", "EDITOR"], "vi");
-                notes.status = finished(&editor, edit_or_page(&editor, &path));
+                notes.view.status = notes.open_with(&["VISUAL", "EDITOR"], "vi");
                 notes.read_selected();
             }
             Key::Character(c) if c == "v" && !ctrl && !key.repeat => {
-                let pager = program(&["PAGER"], "less");
-                notes.status = finished(&pager, edit_or_page(&pager, &notes.selected_path()));
+                notes.view.status = notes.open_with(&["PAGER"], "less");
             }
             Key::Character(c) if c == "p" && !ctrl && !key.repeat => {
-                notes.status = prompt();
+                notes.view.status = prompt();
             }
             Key::Character(c) if (c == "q" && !ctrl) || (c == "c" && ctrl) => {
                 exit.write(AppExit::Success);
             }
             _ => {}
         }
-    }
-}
-
-/// The program the first set variable names, with its arguments, or
-/// `fallback`.
-fn program(variables: &[&str], fallback: &str) -> String {
-    variables
-        .iter()
-        .filter_map(|variable| std::env::var(variable).ok())
-        .find(|program| !program.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_owned())
-}
-
-/// Runs `program` on `path` with the terminal handed to it, leaving the
-/// screen so it gets the whole terminal.
-fn edit_or_page(program: &str, path: &Path) -> io::Result<std::process::ExitStatus> {
-    let mut words = program.split_whitespace();
-    let name = words.next().unwrap_or_default();
-    with_terminal_released(Handoff::default(), || {
-        Command::new(name).args(words).arg(path).status()
-    })?
-}
-
-fn finished(program: &str, status: io::Result<std::process::ExitStatus>) -> String {
-    match status {
-        Ok(status) if status.success() => format!("back from {program}"),
-        Ok(status) => format!("{program} exited with {status}"),
-        Err(error) => format!("could not run {program}: {error}"),
     }
 }
 
@@ -221,26 +225,6 @@ fn prompt() -> String {
         ),
         Ok(output) => format!("the prompt exited with {}", output.status),
         Err(error) => format!("could not run the prompt: {error}"),
-    }
-}
-
-/// What the browser shows: the notes, the chosen one's text, and a status
-/// line.
-struct NotesView {
-    names: Vec<String>,
-    selected: usize,
-    preview: String,
-    status: String,
-}
-
-impl NotesView {
-    fn of(notes: &Notes) -> Self {
-        Self {
-            names: notes.names.clone(),
-            selected: notes.selected,
-            preview: notes.preview.clone(),
-            status: notes.status.clone(),
-        }
     }
 }
 

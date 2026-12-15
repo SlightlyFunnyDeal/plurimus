@@ -10,13 +10,13 @@
 use std::io;
 use std::time::Duration;
 
-use bevy_ecs::prelude::{Local, MessageWriter, Res};
+use bevy_ecs::prelude::{Local, MessageWriter, Res, ResMut};
 use bevy_ecs::system::SystemParam;
 use bevy_input::ButtonState;
 use bevy_input::keyboard::Key;
 use crossterm::event::{self, Event, KeyEvent, KeyEventKind, MouseEventKind};
 
-use super::handoff::TakenBack;
+use super::handoff::Handoffs;
 use crate::input::{InputCapabilities, KeyModifiers, MouseButton, PasteMessage, TerminalInput};
 use crate::ratatui_core::layout::Position;
 use crate::terminal::{TerminalResized, TerminalSize};
@@ -88,10 +88,10 @@ pub(crate) fn pump_events(
     mut sinks: EventSinks,
     mut batch: Local<Vec<Event>>,
     mut encoding: Local<RepeatEncoding>,
-    mut taken_back: TakenBack,
+    mut handoffs: ResMut<Handoffs>,
     size: Res<TerminalSize>,
 ) {
-    if taken_back.since_last_call() {
+    if handoffs.taken_back() {
         report_handoff(&mut sinks, *size, crossterm::terminal::size());
     }
     drain(&mut batch, &mut encoding);

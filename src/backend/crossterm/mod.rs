@@ -171,23 +171,26 @@ impl<W: Write + Send + Sync + 'static> Plugin for CrosstermPlugin<W> {
             app.add_plugins(crate::input::TermPlugin);
         }
         app.insert_resource(size);
-        app.insert_resource(handoff::HandoffCounter::terminal());
+        app.insert_resource(handoff::Handoffs::terminal());
         app.insert_resource(InputCapabilities::none());
         if self.detect_color_depth {
             app.insert_resource(color_depth);
         }
         app.add_systems(First, events::pump_events.in_set(InputSystems::Pump));
         app.add_plugins(PresenterPlugin::new(backend));
-        app.add_extract_systems((
-            handoff::repaint_after_handoff::<W>
-                .before(request::write_terminal_requests::<W>)
-                .before(request::write_cursor_style::<W>),
-            request::write_terminal_requests::<W>,
-            request::write_cursor_style::<W>,
-        ));
+        app.add_extract_systems(
+            (
+                handoff::repaint_after_handoff::<W>,
+                (
+                    request::write_terminal_requests::<W>,
+                    request::write_cursor_style::<W>,
+                ),
+            )
+                .chain(),
+        );
         app.sub_app_mut(TerminalRenderApp)
             .insert_resource(context::RestoreOnDrop)
-            .insert_resource(handoff::HandoffCounter::terminal())
+            .insert_resource(handoff::Handoffs::terminal())
             .insert_resource(request::ClipboardEnabled(self.clipboard))
             .insert_resource(request::PreviousCursorStyle::default())
             .insert_resource(request::LastTitle::default());
