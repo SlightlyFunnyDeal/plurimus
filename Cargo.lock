@@ -3903,6 +3903,7 @@ dependencies = [
  "critical-section",
  "crossterm",
  "insta",
+ "libc",
  "plurimus",
  "ratatui-core",
  "ratatui-crossterm",

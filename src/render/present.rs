@@ -13,6 +13,8 @@ use std::sync::Mutex;
 use bevy_app::{App, Plugin};
 use bevy_ecs::error::Result as BevyResult;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
+#[cfg(feature = "crossterm")]
+use bevy_ecs::system::SystemParam;
 use ratatui_core::backend::Backend;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::{Position, Rect};
@@ -29,7 +31,7 @@ use crate::terminal::TerminalCursor;
 /// failure is retried on the next frame instead of being swallowed with
 /// the change tick, the same contract the frame diff has.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum PreviousCursor {
+pub(crate) enum PreviousCursor {
     /// Nothing applied yet, so any cursor differs from it.
     #[default]
     Unknown,
@@ -64,6 +66,32 @@ impl Default for PreviousFrame {
     fn default() -> Self {
         Self(Buffer::empty(Rect::ZERO))
     }
+}
+
+/// What the presenter believes the terminal shows, for a backend that knows
+/// the terminal lost it.
+#[cfg(feature = "crossterm")]
+#[derive(SystemParam)]
+pub(crate) struct Presented<'w> {
+    frame: ResMut<'w, PreviousFrame>,
+    cursor: ResMut<'w, PreviousCursor>,
+}
+
+#[cfg(feature = "crossterm")]
+impl Presented<'_> {
+    /// Forgets the frame and the cursor, so the next present clears the
+    /// terminal, draws every cell and places the cursor again.
+    pub(crate) fn forget(&mut self) {
+        forget_presented(&mut self.frame.0, &mut self.cursor);
+    }
+}
+
+/// An empty area differs from any frame's, which is what sends the next
+/// draw down the full-redraw path.
+#[cfg(any(test, feature = "crossterm"))]
+fn forget_presented(previous: &mut Buffer, applied: &mut PreviousCursor) {
+    *previous = Buffer::empty(Rect::ZERO);
+    *applied = PreviousCursor::Unknown;
 }
 
 /// Presents composed frames through `backend`: diffs each frame against
@@ -239,7 +267,7 @@ mod tests {
     use ratatui_core::layout::{Position, Rect};
     use ratatui_core::style::Style;
 
-    use super::{PreviousCursor, present_to};
+    use super::{PreviousCursor, forget_presented, present_to};
     use crate::terminal::TerminalCursor;
 
     fn present(backend: &mut TestBackend, previous: &mut Buffer, frame: &Buffer) -> bool {
@@ -298,5 +326,27 @@ mod tests {
         present_to(&mut backend, &mut previous, &frame, caret, &mut applied).unwrap();
 
         assert_eq!(backend.get_cursor_position().unwrap(), Position::new(1, 0));
+    }
+    // A hand-off leaves the terminal blank while the frame has not changed,
+    // so only forgetting what was drawn brings it back.
+    #[test]
+    fn a_forgotten_frame_is_drawn_whole_with_its_cursor() {
+        let mut backend = TestBackend::new(4, 1);
+        let mut previous = Buffer::empty(Rect::ZERO);
+        let mut applied = PreviousCursor::default();
+        let caret = TerminalCursor::at(Position::new(1, 0));
+        let mut frame = Buffer::empty(Rect::new(0, 0, 4, 1));
+        frame.set_string(0, 0, "abcd", Style::new());
+        present_to(&mut backend, &mut previous, &frame, caret, &mut applied).unwrap();
+        backend.clear().unwrap();
+        backend.hide_cursor().unwrap();
+
+        forget_presented(&mut previous, &mut applied);
+        let drawn = present_to(&mut backend, &mut previous, &frame, caret, &mut applied).unwrap();
+
+        assert!(drawn);
+        backend.assert_buffer_lines(["abcd"]);
+        backend.assert_cursor_position(Position::new(1, 0));
+        assert!(backend.cursor_visible(), "the caret is shown again");
     }
 }

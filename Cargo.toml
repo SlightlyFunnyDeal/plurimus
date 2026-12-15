@@ -26,7 +26,7 @@ ignored = ["critical-section"]
 
 [features]
 default = ["crossterm", "ui"]
-crossterm = ["dep:bevy_log", "dep:crossterm", "dep:ratatui-crossterm"]
+crossterm = ["dep:bevy_log", "dep:crossterm", "dep:libc", "dep:ratatui-crossterm"]
 web = [
   "bevy_app/web",
   "dep:bevy_clipboard",
@@ -95,6 +95,10 @@ ratatui-widgets = { version = "0.3.2", optional = true }
 tui-scrollview = { version = "0.6.8", optional = true }
 unicode-segmentation = { version = "1.13.3", optional = true }
 unicode-width = { version = "0.2.3", optional = true }
+
+# The crossterm backend ignores Ctrl+C while it hands the terminal over.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2.191", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy_clipboard = { version = "0.20.1", optional = true }

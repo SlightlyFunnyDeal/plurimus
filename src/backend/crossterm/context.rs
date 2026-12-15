@@ -8,14 +8,15 @@
 
 use std::fmt;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::raster::ColorDepth;
 use crate::terminal::TerminalSize;
 use bevy_ecs::prelude::Resource;
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{
-    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
     EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
     PushKeyboardEnhancementFlags,
 };
@@ -29,31 +30,65 @@ use ratatui_crossterm::CrosstermBackend;
 static TERMINAL: TerminalState = TerminalState::new();
 
 /// What was done to the terminal, so that restoring undoes it only if it
-/// was done.
+/// was done, and what the setup asked for, so that a hand-off can set it up
+/// again.
 ///
 /// Restoring takes each flag rather than reading it: a panic restores from
 /// the hook and again as the world drops, and a second pop would take an
 /// entry pushed by whatever ran before this process.
 struct TerminalState {
+    /// Taken over and not given back.
+    held: AtomicBool,
+    kitty_supported: AtomicBool,
+    mouse: AtomicBool,
+    paste: AtomicBool,
     kitty_pushed: AtomicBool,
     shape_written: AtomicBool,
     title_pushed: AtomicBool,
+    /// Hand-offs that took the terminal back, for the frame to notice.
+    retaken: AtomicUsize,
 }
 
 impl TerminalState {
     const fn new() -> Self {
         Self {
+            held: AtomicBool::new(false),
+            kitty_supported: AtomicBool::new(false),
+            mouse: AtomicBool::new(false),
+            paste: AtomicBool::new(false),
             kitty_pushed: AtomicBool::new(false),
             shape_written: AtomicBool::new(false),
             title_pushed: AtomicBool::new(false),
+            retaken: AtomicUsize::new(0),
         }
     }
 
-    /// Queues the alternate screen, the hidden cursor and the saved title.
+    fn remember(&self, kitty: bool, mouse: bool, paste: bool) {
+        self.kitty_supported.store(kitty, Ordering::Relaxed);
+        self.mouse.store(mouse, Ordering::Relaxed);
+        self.paste.store(paste, Ordering::Relaxed);
+    }
+
+    /// Queues the alternate screen and the hidden cursor, and saves the
+    /// title unless it is already saved: a hand-off that kept the screen
+    /// left the app's title on the stack.
     fn queue_screen(&self, writer: &mut impl Write) -> io::Result<()> {
-        queue!(writer, EnterAlternateScreen, Hide, PushTitle)?;
-        self.title_pushed.store(true, Ordering::Relaxed);
+        queue!(writer, EnterAlternateScreen, Hide)?;
+        if !self.title_pushed.load(Ordering::Relaxed) {
+            queue!(writer, PushTitle)?;
+            self.title_pushed.store(true, Ordering::Relaxed);
+        }
         Ok(())
+    }
+
+    /// Queues the input modes the setup remembered.
+    fn queue_remembered_modes(&self, writer: &mut impl Write) -> io::Result<()> {
+        self.queue_input_modes(
+            writer,
+            self.kitty_supported.load(Ordering::Relaxed),
+            self.mouse.load(Ordering::Relaxed),
+            self.paste.load(Ordering::Relaxed),
+        )
     }
 
     /// Queues the input modes, kitty's after the screen they belong to:
@@ -167,9 +202,11 @@ pub(crate) fn init<W: Write + Send + Sync + 'static>(
 ) -> io::Result<(CrosstermBackend<W>, TerminalSize, ColorDepth)> {
     terminal::enable_raw_mode()?;
     let kitty = terminal::supports_keyboard_enhancement().unwrap_or(false);
+    TERMINAL.remember(kitty, mouse, paste);
     TERMINAL.queue_screen(&mut writer)?;
-    TERMINAL.queue_input_modes(&mut writer, kitty, mouse, paste)?;
+    TERMINAL.queue_remembered_modes(&mut writer)?;
     writer.flush()?;
+    TERMINAL.held.store(true, Ordering::Relaxed);
     let (cols, rows) = terminal::size()?;
     Ok((
         CrosstermBackend::new(writer),
@@ -217,9 +254,65 @@ pub fn install_panic_hook() {
 /// `exit()`, `std::process::exit`). Targets the controlling terminal when
 /// available (falling back to stdout), which is also where crossterm
 /// applies raw mode - restoration works even when stdout is redirected.
+///
+/// To give the terminal back for a while and take it again, use
+/// [`with_terminal_released`](crate::backend::crossterm::with_terminal_released).
 pub fn restore() {
-    TERMINAL.release(&mut restore_writer(), true);
+    hand_over(false);
+}
+
+/// Whether plurimus holds the terminal: taken over and not given back.
+pub(crate) fn is_held() -> bool {
+    TERMINAL.held.load(Ordering::Relaxed)
+}
+
+/// Counts the hand-offs that took the terminal back.
+pub(crate) fn retaken() -> &'static AtomicUsize {
+    &TERMINAL.retaken
+}
+
+/// Gives the terminal back: restoring, or keeping the screen while other
+/// work borrows it.
+pub(crate) fn hand_over(keep_screen: bool) {
+    TERMINAL.held.store(false, Ordering::Relaxed);
+    TERMINAL.release(&mut restore_writer(), !keep_screen);
     let _ = terminal::disable_raw_mode();
+}
+
+/// Takes the terminal back after a hand-off, as the setup left it.
+///
+/// The screen comes first, then a barrier and a drain that discard what the
+/// other work left in the input, then the input modes, so the drain cannot
+/// take a report the modes asked for. On an error the flags say what was
+/// done, so restoring at exit undoes exactly that.
+pub(crate) fn take_back() -> io::Result<()> {
+    terminal::enable_raw_mode()?;
+    let mut writer = restore_writer();
+    TERMINAL.queue_screen(&mut writer)?;
+    writer.flush()?;
+    discard_stale_input();
+    TERMINAL.queue_remembered_modes(&mut writer)?;
+    writer.flush()?;
+    TERMINAL.held.store(true, Ordering::Relaxed);
+    TERMINAL.retaken.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Lets every reply the other work's programs provoked arrive, then discards
+/// it with anything typed meanwhile, which crossterm would read as keys.
+///
+/// The kitty probe is the barrier: it sends its query and a request for the
+/// primary device attributes, and reads up to the answer to the second,
+/// which a terminal sends after every earlier reply. What the probe skips it
+/// puts back, so the drain takes that too. A terminal that never answers
+/// costs the probe's timeout, as at startup.
+fn discard_stale_input() {
+    let _ = terminal::supports_keyboard_enhancement();
+    while event::poll(Duration::ZERO).unwrap_or(false) {
+        if event::read().is_err() {
+            break;
+        }
+    }
 }
 
 fn restore_writer() -> Box<dyn Write> {
@@ -385,5 +478,62 @@ mod tests {
         assert!(entered < pushed, "{written:?}");
         assert!(state.kitty_pushed.load(Ordering::Relaxed));
         assert!(state.title_pushed.load(Ordering::Relaxed));
+    }
+    /// Sets up, hands over, takes back and restores, as the app would, and
+    /// answers everything written.
+    fn round_trip(state: &TerminalState, keep_screen: bool) -> String {
+        let mut writer = Vec::new();
+        state.remember(true, true, true);
+        let set_up = |writer: &mut Vec<u8>| {
+            state.queue_screen(writer).expect("queue into a Vec");
+            state
+                .queue_remembered_modes(writer)
+                .expect("queue into a Vec");
+        };
+        set_up(&mut writer);
+        state.release(&mut writer, !keep_screen);
+        set_up(&mut writer);
+        state.release(&mut writer, true);
+        String::from_utf8(writer).expect("escape sequences are utf-8")
+    }
+
+    // Each push has one pop: a missing one leaves the flags or the title on
+    // the shell, an extra one takes what the shell pushed before.
+    #[test]
+    fn a_hand_off_and_a_restore_pop_each_push_once() {
+        for keep_screen in [false, true] {
+            let written = round_trip(&TerminalState::new(), keep_screen);
+
+            let pushed_flags = written.matches("\x1b[>").count();
+            let popped_flags = written.matches(&ansi(&PopKeyboardEnhancementFlags)).count();
+            let pushed_titles = written.matches(&ansi(&PushTitle)).count();
+            let popped_titles = written.matches(&ansi(&PopTitle)).count();
+            assert_eq!(
+                (pushed_flags, popped_flags),
+                (2, 2),
+                "keep_screen {keep_screen}"
+            );
+            assert_eq!(
+                (pushed_titles, popped_titles),
+                if keep_screen { (1, 1) } else { (2, 2) },
+                "keep_screen {keep_screen}: {written:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn taking_back_sets_up_the_modes_the_setup_asked_for() {
+        let state = TerminalState::new();
+        state.remember(false, false, true);
+        let mut writer = Vec::new();
+
+        state
+            .queue_remembered_modes(&mut writer)
+            .expect("queue into a Vec");
+
+        assert_eq!(
+            String::from_utf8(writer).unwrap(),
+            queued(false, false, true)
+        );
     }
 }
