@@ -264,6 +264,11 @@ required-features = ["crossterm"]
 test = true
 
 [[example]]
+name = "handoff"
+required-features = ["crossterm"]
+test = true
+
+[[example]]
 name = "headless"
 test = true
 
