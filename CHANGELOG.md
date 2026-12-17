@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-17
+
+Handing the terminal to an editor, a pager or a password prompt, and taking
+it back.
+
 ### Added
 
 - `backend::crossterm::with_terminal_released(handoff, work)` hands the

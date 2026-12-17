@@ -2,7 +2,7 @@
 name = "plurimus"
 description = "A Bevy-native terminal renderer: cameras, widgets, and 2d/3d pipelines drawn to terminal cells."
 documentation = "https://docs.rs/plurimus"
-version = "1.1.0"
+version = "1.2.0"
 authors = ["SlightlyFunnyDeal"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
